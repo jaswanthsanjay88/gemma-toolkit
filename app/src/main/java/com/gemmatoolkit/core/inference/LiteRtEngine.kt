@@ -38,6 +38,7 @@ class LiteRtEngine @Inject constructor(
     private var engine: Engine? = null
     private var loadedModelPath: String? = null
     private var activeSpec: ModelSpec? = null
+    private var hasAudioBackend: Boolean = false
 
     private val _activeBackend = MutableStateFlow<String?>(null)
     val activeBackend: StateFlow<String?> = _activeBackend.asStateFlow()
@@ -47,6 +48,9 @@ class LiteRtEngine @Inject constructor(
 
     val isInitialized: Boolean
         get() = engine?.isInitialized() == true
+
+    val isAudioEnabled: Boolean
+        get() = hasAudioBackend
 
     fun currentSpec(): ModelSpec? {
         val report = DeviceCapability.inspect(context)
@@ -61,7 +65,8 @@ class LiteRtEngine @Inject constructor(
     /**
      * Ensures the shared Engine is initialized for the given [spec] and [modelFile].
      * Tries the previously saved working backend first; otherwise probes GPU then falls back to CPU,
-     * persisting whichever backend initializes cleanly.
+     * persisting whichever backend initializes cleanly. Always attempts `audioBackend = Backend.CPU()`
+     * so Class notes can feed WAV chunks directly to Gemma 4.
      */
     suspend fun ensureInitialized(
         spec: ModelSpec,
@@ -85,33 +90,38 @@ class LiteRtEngine @Inject constructor(
 
             var lastError: Throwable? = null
             for (backendName in orderedAttempts) {
-                try {
-                    onStatus("Loading ${spec.displayName} ($backendName)…")
-                    val backend = if (backendName == BACKEND_GPU) Backend.GPU() else Backend.CPU()
-                    val visionBackend = if (backendName == BACKEND_GPU) Backend.GPU() else Backend.CPU()
-                    val config = EngineConfig(
-                        modelPath = modelFile.absolutePath,
-                        backend = backend,
-                        visionBackend = visionBackend,
-                        maxNumTokens = 2048,
-                        maxNumImages = 1,
-                        cacheDir = cacheDir
-                    )
-                    val candidate = Engine(config)
-                    candidate.initialize()
-                    engine = candidate
-                    loadedModelPath = modelFile.absolutePath
-                    activeSpec = spec
-                    _activeBackend.value = backendName
-                    _activeModelLabel.value = "${spec.displayName} · $backendName"
-                    prefs.setSavedBackend(spec, backendName)
-                    Log.i(TAG, "Initialized ${spec.displayName} on $backendName")
-                    return@withLock Result.success(Unit)
-                } catch (t: Throwable) {
-                    Log.w(TAG, "Failed to init ${spec.displayName} on $backendName", t)
-                    lastError = t
-                    if (backendName == savedBackend) {
-                        prefs.clearSavedBackend(spec)
+                // Prefer enabling audioBackend = CPU for Class notes; fall back to null if unsupported.
+                for (enableAudio in listOf(true, false)) {
+                    try {
+                        onStatus("Loading ${spec.displayName} ($backendName)…")
+                        val backend = if (backendName == BACKEND_GPU) Backend.GPU() else Backend.CPU()
+                        val visionBackend = if (backendName == BACKEND_GPU) Backend.GPU() else Backend.CPU()
+                        val config = EngineConfig(
+                            modelPath = modelFile.absolutePath,
+                            backend = backend,
+                            visionBackend = visionBackend,
+                            audioBackend = if (enableAudio) Backend.CPU() else null,
+                            maxNumTokens = 2048,
+                            maxNumImages = 1,
+                            cacheDir = cacheDir
+                        )
+                        val candidate = Engine(config)
+                        candidate.initialize()
+                        engine = candidate
+                        loadedModelPath = modelFile.absolutePath
+                        activeSpec = spec
+                        hasAudioBackend = enableAudio
+                        _activeBackend.value = backendName
+                        _activeModelLabel.value = "${spec.displayName} · $backendName"
+                        prefs.setSavedBackend(spec, backendName)
+                        Log.i(TAG, "Initialized ${spec.displayName} on $backendName (audio=$enableAudio)")
+                        return@withLock Result.success(Unit)
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Failed init ${spec.displayName} on $backendName (audio=$enableAudio)", t)
+                        lastError = t
+                        if (!enableAudio && backendName == savedBackend) {
+                            prefs.clearSavedBackend(spec)
+                        }
                     }
                 }
             }
@@ -119,10 +129,6 @@ class LiteRtEngine @Inject constructor(
         }
     }
 
-    /**
-     * Runs a serialized conversation against the shared engine.
-     * Used by RedPen (via its exact ConversationConfig), See, and Form helper.
-     */
     suspend fun <T> withEngine(
         spec: ModelSpec? = currentSpec(),
         modelFile: File? = spec?.let { prefs.modelFile(it) },
@@ -156,7 +162,7 @@ class LiteRtEngine @Inject constructor(
         }
     }
 
-    /** Convenience helper for multimodal image + text streaming (See & Form helper). */
+    /** Streaming multimodal image + text helper (See & Form helper). */
     suspend fun generateWithImage(
         systemPrompt: String,
         userPrompt: String,
@@ -164,6 +170,7 @@ class LiteRtEngine @Inject constructor(
         maxOutputTokens: Int = 512,
         temperature: Double = 0.2,
         onStatus: (String) -> Unit = {},
+        onDelta: (delta: String, accumulated: String) -> Unit = { _, _ -> },
         onStreamChunk: (String) -> Unit = {}
     ): Result<String> {
         return withEngine(onStatus = onStatus) { active ->
@@ -191,6 +198,87 @@ class LiteRtEngine @Inject constructor(
                         .joinToString("") { it.text }
                     if (chunk.isNotEmpty()) {
                         output.append(chunk)
+                        val acc = output.toString()
+                        onDelta(chunk, acc)
+                        onStreamChunk(acc)
+                    }
+                }
+            }
+            output.toString().trim()
+        }
+    }
+
+    /** Audio transcription helper for <= 30s 16kHz mono PCM WAV chunks (Class notes). */
+    suspend fun transcribeAudioChunk(
+        wavFile: File,
+        prompt: String = "Transcribe this spoken audio accurately in plain text. Preserve the speaker's meaning. Do not add commentary or timestamps.",
+        maxOutputTokens: Int = 384,
+        onStatus: (String) -> Unit = {}
+    ): Result<String> {
+        return withEngine(onStatus = onStatus) { active ->
+            if (!hasAudioBackend) {
+                throw IllegalStateException("This model/runtime initialized without an audio encoder.")
+            }
+            val convConfig = ConversationConfig(
+                systemInstruction = Contents.of(
+                    "You are an accurate speech-to-text transcriber. Output only the spoken words, nothing else."
+                ),
+                samplerConfig = SamplerConfig(
+                    topK = 20,
+                    topP = 0.9,
+                    temperature = 0.0,
+                    seed = 42
+                ),
+                maxOutputToken = maxOutputTokens,
+                thinkingConfig = ThinkingConfig(enableThinking = false)
+            )
+            val output = StringBuilder()
+            active.createConversation(convConfig).use { conversation ->
+                val msg = Contents.of(
+                    Content.AudioFile(wavFile.absolutePath),
+                    Content.Text(prompt)
+                )
+                conversation.sendMessageAsync(msg).collect { chunkMsg ->
+                    val chunk = chunkMsg.contents.contents
+                        .filterIsInstance<Content.Text>()
+                        .joinToString("") { it.text }
+                    if (chunk.isNotEmpty()) output.append(chunk)
+                }
+            }
+            output.toString().trim()
+        }
+    }
+
+    /** Text-only generation helper (Class notes cleanup & summary). */
+    suspend fun generateText(
+        systemPrompt: String,
+        userPrompt: String,
+        maxOutputTokens: Int = 768,
+        temperature: Double = 0.15,
+        onStatus: (String) -> Unit = {},
+        onStreamChunk: (String) -> Unit = {}
+    ): Result<String> {
+        return withEngine(onStatus = onStatus) { active ->
+            onStatus("Summarizing…")
+            val convConfig = ConversationConfig(
+                systemInstruction = Contents.of(systemPrompt),
+                samplerConfig = SamplerConfig(
+                    topK = 24,
+                    topP = 0.9,
+                    temperature = temperature,
+                    seed = 42
+                ),
+                maxOutputToken = maxOutputTokens,
+                thinkingConfig = ThinkingConfig(enableThinking = false)
+            )
+            val output = StringBuilder()
+            active.createConversation(convConfig).use { conversation ->
+                conversation.sendMessageAsync(userPrompt).collect { chunkMsg ->
+                    val chunk = chunkMsg.contents.contents
+                        .filterIsInstance<Content.Text>()
+                        .joinToString("") { it.text }
+                    if (chunk.isNotEmpty()) {
+                        output.append(chunk)
                         onStreamChunk(output.toString())
                     }
                 }
@@ -208,6 +296,7 @@ class LiteRtEngine @Inject constructor(
         engine = null
         loadedModelPath = null
         activeSpec = null
+        hasAudioBackend = false
         _activeBackend.value = null
         _activeModelLabel.value = "Not loaded"
     }

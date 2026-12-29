@@ -21,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.gemmatoolkit.core.cloud.ApiKeyStore
 import com.gemmatoolkit.core.download.ModelDownloadController
 import com.gemmatoolkit.core.model.DeviceCapability
 import com.gemmatoolkit.core.model.DownloadState
@@ -43,6 +44,7 @@ fun ToolkitShell(
     toolRegistry: ToolRegistry,
     prefs: ToolkitPrefs,
     downloadController: ModelDownloadController,
+    apiKeyStore: ApiKeyStore,
     startOnHome: Boolean = false
 ) {
     val context = LocalContext.current
@@ -51,6 +53,8 @@ fun ToolkitShell(
     var selectedModel by remember(deviceReport) {
         mutableStateOf(prefs.resolveActiveModel(deviceReport))
     }
+
+    var hasApiKey by remember { mutableStateOf(apiKeyStore.hasKey()) }
 
     val downloadFlow = remember(selectedModel) {
         val spec = selectedModel
@@ -74,7 +78,7 @@ fun ToolkitShell(
 
     var route by remember(startOnHome) {
         mutableStateOf<ToolkitRoute>(
-            if (startOnHome || initialDownloadState is DownloadState.Ready) ToolkitRoute.Home
+            if (startOnHome || initialDownloadState is DownloadState.Ready || hasApiKey) ToolkitRoute.Home
             else ToolkitRoute.Onboarding
         )
     }
@@ -93,12 +97,12 @@ fun ToolkitShell(
                 transitionSpec = {
                     if (reducedMotion) {
                         fadeIn(tween(0)) togetherWith fadeOut(tween(0))
-                    } else if (targetState is ToolkitRoute.Tool || this.initialState is ToolkitRoute.Tool) {
-                        fadeIn(tween(260)) togetherWith fadeOut(tween(200))
                     } else {
-                        val forward = targetState is ToolkitRoute.Home
-                        (slideInHorizontally(tween(300)) { if (forward) it / 4 else -it / 4 } + fadeIn(tween(240))) togetherWith
-                            (slideOutHorizontally(tween(260)) { if (forward) -it / 4 else it / 4 } + fadeOut(tween(180)))
+                        val enteringTool = targetState is ToolkitRoute.Tool
+                        val leavingTool = this.initialState is ToolkitRoute.Tool
+                        val forward = enteringTool || (targetState is ToolkitRoute.Home && !leavingTool)
+                        (slideInHorizontally(tween(280)) { if (forward) it / 3 else -it / 3 } + fadeIn(tween(220))) togetherWith
+                            (slideOutHorizontally(tween(240)) { if (forward) -it / 4 else it / 4 } + fadeOut(tween(160)))
                     }
                 },
                 label = "toolkitNav"
@@ -108,6 +112,7 @@ fun ToolkitShell(
                         deviceReport = deviceReport,
                         selectedModel = selectedModel,
                         downloadState = downloadState,
+                        hasApiKey = hasApiKey,
                         onSelectModel = { spec ->
                             prefs.setSelectedModel(spec)
                             selectedModel = spec
@@ -123,14 +128,26 @@ fun ToolkitShell(
                                 downloadController.cancelDownload(spec)
                             }
                         },
+                        onSaveApiKey = { key ->
+                            apiKeyStore.saveKey(key)
+                            hasApiKey = apiKeyStore.hasKey()
+                            if (hasApiKey) route = ToolkitRoute.Home
+                        },
+                        onClearApiKey = {
+                            apiKeyStore.clearKey()
+                            hasApiKey = false
+                        },
                         onStartApp = { route = ToolkitRoute.Home }
                     )
 
                     ToolkitRoute.Home -> HomeScreen(
                         tools = toolRegistry.all,
-                        activeModelLabel = when (val spec = selectedModel) {
-                            null -> "Unsupported device"
-                            else -> if (downloadState is DownloadState.Ready) spec.displayName else "${spec.displayName} · Not downloaded"
+                        activeModelLabel = when {
+                            hasApiKey && downloadState is DownloadState.Ready -> "${selectedModel?.displayName ?: "On-device"} + API key"
+                            hasApiKey -> "AI Studio API key"
+                            selectedModel == null -> "Unsupported device"
+                            downloadState is DownloadState.Ready -> selectedModel!!.displayName
+                            else -> "${selectedModel!!.displayName} · Not downloaded"
                         },
                         sharedTransitionScope = this@SharedTransitionLayout,
                         animatedVisibilityScope = this@AnimatedContent,
@@ -142,17 +159,7 @@ fun ToolkitShell(
                     is ToolkitRoute.Tool -> {
                         val tool = toolRegistry.findById(current.toolId)
                         BackHandler { route = ToolkitRoute.Home }
-                        val containerModifier = if (reducedMotion) {
-                            Modifier.fillMaxSize()
-                        } else {
-                            Modifier
-                                .fillMaxSize()
-                                .sharedBounds(
-                                    sharedContentState = rememberSharedContentState(key = "tool-container-${current.toolId}"),
-                                    animatedVisibilityScope = this@AnimatedContent
-                                )
-                        }
-                        Box(modifier = containerModifier) {
+                        Box(modifier = Modifier.fillMaxSize()) {
                             tool?.EntryScreen(onBack = { route = ToolkitRoute.Home })
                         }
                     }

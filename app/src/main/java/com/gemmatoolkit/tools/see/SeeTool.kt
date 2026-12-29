@@ -10,6 +10,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import com.gemmatoolkit.core.cloud.ApiKeyStore
+import com.gemmatoolkit.core.cloud.GemmaCloudClient
 import com.gemmatoolkit.core.inference.LiteRtEngine
 import com.gemmatoolkit.core.speech.SpeechService
 import com.gemmatoolkit.core.tool.GemmaTool
@@ -17,6 +19,8 @@ import javax.inject.Inject
 
 class SeeTool @Inject constructor(
     private val sharedEngine: LiteRtEngine,
+    private val apiKeyStore: ApiKeyStore,
+    private val cloudClient: GemmaCloudClient,
     private val speechService: SpeechService
 ) : GemmaTool {
     override val id: String = "see"
@@ -47,6 +51,8 @@ class SeeTool @Inject constructor(
     override fun EntryScreen(onBack: () -> Unit) {
         SeeScreen(
             sharedEngine = sharedEngine,
+            apiKeyStore = apiKeyStore,
+            cloudClient = cloudClient,
             speechService = speechService,
             onBack = onBack
         )

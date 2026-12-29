@@ -225,15 +225,8 @@ fun HomeScreen(
                 LazyColumn(modifier = Modifier.fillMaxWidth()) {
                     item { Spacer(Modifier.height(8.dp)) }
                     itemsIndexed(tools, key = { _, tool -> tool.id }) { _, tool ->
-                        val rowModifier = with(sharedTransitionScope) {
-                            if (reducedMotion) Modifier
-                            else Modifier.sharedBounds(
-                                sharedContentState = rememberSharedContentState(key = "tool-container-${tool.id}"),
-                                animatedVisibilityScope = animatedVisibilityScope
-                            )
-                        }
                         Column(
-                            modifier = rowModifier
+                            modifier = Modifier
                                 .fillMaxWidth()
                                 .background(tokens.sheetBackground)
                                 .heightIn(min = 88.dp)

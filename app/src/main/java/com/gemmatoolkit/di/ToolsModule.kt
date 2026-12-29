@@ -1,6 +1,7 @@
 package com.gemmatoolkit.di
 
 import com.gemmatoolkit.core.tool.GemmaTool
+import com.gemmatoolkit.tools.classnotes.ClassNotesTool
 import com.gemmatoolkit.tools.formhelper.FormHelperTool
 import com.gemmatoolkit.tools.redpen.RedPenTool
 import com.gemmatoolkit.tools.see.SeeTool
@@ -25,4 +26,8 @@ abstract class ToolsModule {
     @Binds
     @IntoSet
     abstract fun bindFormHelper(tool: FormHelperTool): GemmaTool
+
+    @Binds
+    @IntoSet
+    abstract fun bindClassNotes(tool: ClassNotesTool): GemmaTool
 }

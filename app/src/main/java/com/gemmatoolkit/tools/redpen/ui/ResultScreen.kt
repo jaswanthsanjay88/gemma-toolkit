@@ -152,6 +152,13 @@ fun RedPenApp(
             val scan = withContext(Dispatchers.Default) {
                 LineLocator.detectAndOrient(rawBitmap)
             }
+            android.util.Log.i(
+                "RedPenDiag",
+                "raw=${rawBitmap.width}x${rawBitmap.height} upright=${scan.uprightBitmap.width}x${scan.uprightBitmap.height} rot=${scan.rotationAppliedDegrees} ocrLines=${scan.detectedLines.size}"
+            )
+            scan.detectedLines.forEachIndexed { idx, l ->
+                android.util.Log.i("RedPenDiag", "ocr[$idx]='${l.text}' box=${l.box}")
+            }
             currentBitmap = scan.uprightBitmap
             currentOcrLines = scan.detectedLines
 
@@ -172,6 +179,10 @@ fun RedPenApp(
             )
 
             result.onSuccess { parsed ->
+                android.util.Log.i(
+                    "RedPenDiag",
+                    "status=${parsed.status} firstWrongLine=${parsed.firstWrongLine} wrongBox=${parsed.wrongBox} resolved=${parsed.resolveWrongCircleBox()} gemmaLines=${parsed.lines.size}"
+                )
                 currentResult = parsed
                 screen = AppScreen.Result
             }.onFailure { err ->

@@ -34,11 +34,14 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,10 +73,13 @@ fun OnboardingScreen(
     deviceReport: DeviceReport,
     selectedModel: ModelSpec?,
     downloadState: DownloadState,
+    hasApiKey: Boolean = false,
     onSelectModel: (ModelSpec) -> Unit,
     onStartDownload: (allowMobileData: Boolean) -> Unit,
     isMeteredConnection: () -> Boolean,
     onCancelDownload: () -> Unit,
+    onSaveApiKey: (String) -> Unit = {},
+    onClearApiKey: () -> Unit = {},
     onStartApp: () -> Unit
 ) {
     val tokens = ToolkitThemeAccess.tokens
@@ -81,6 +87,8 @@ fun OnboardingScreen(
     val reducedMotion = rememberReducedMotion()
     var showPicker by remember { mutableStateOf(false) }
     var showMobileDataPrompt by remember { mutableStateOf(false) }
+    var showApiKeyDialog by remember { mutableStateOf(false) }
+    var apiKeyDraft by remember { mutableStateOf("") }
 
     fun beginDownloadWithNetworkCheck() {
         if (isMeteredConnection()) {
@@ -424,11 +432,83 @@ fun OnboardingScreen(
                                     style = MaterialTheme.typography.labelLarge
                                 )
                             }
+
+                            TextButton(
+                                onClick = {
+                                    apiKeyDraft = ""
+                                    showApiKeyDialog = true
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text(
+                                    text = if (hasApiKey) "API key saved" else "Use API key",
+                                    color = tokens.muted,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showApiKeyDialog) {
+        AlertDialog(
+            onDismissRequest = { showApiKeyDialog = false },
+            containerColor = tokens.sheetBackground,
+            titleContentColor = tokens.foreground,
+            textContentColor = tokens.muted,
+            title = { Text("Google AI Studio key") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        "Photos and questions are sent to Google (gemma-4-26b-a4b-it) when using an API key. Falls back to on-device if offline or on error."
+                    )
+                    OutlinedTextField(
+                        value = apiKeyDraft,
+                        onValueChange = { apiKeyDraft = it },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        label = { Text(if (hasApiKey) "Enter new key to replace" else "API key") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = tokens.foreground,
+                            unfocusedBorderColor = tokens.hairline,
+                            focusedLabelColor = tokens.foreground,
+                            cursorColor = tokens.accent
+                        )
+                    )
+                    if (hasApiKey) {
+                        TextButton(
+                            onClick = {
+                                onClearApiKey()
+                                showApiKeyDialog = false
+                            }
+                        ) {
+                            Text("Remove saved key", color = tokens.muted)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (apiKeyDraft.isNotBlank()) {
+                            onSaveApiKey(apiKeyDraft)
+                            apiKeyDraft = ""
+                            showApiKeyDialog = false
+                        }
+                    }
+                ) {
+                    Text("Save & continue", color = tokens.foreground)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showApiKeyDialog = false }) {
+                    Text("Cancel", color = tokens.muted)
+                }
+            }
+        )
     }
 
     if (showMobileDataPrompt && selectedModel != null) {

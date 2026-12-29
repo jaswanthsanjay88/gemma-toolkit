@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +45,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.gemmatoolkit.core.theme.ToolkitThemeAccess
+import kotlinx.coroutines.delay
 import java.io.File
 
 /**
@@ -55,6 +57,9 @@ fun ToolkitCameraCapture(
     permissionTitle: String,
     permissionBody: String,
     captureLabel: String = "Take photo",
+    autoCaptureOnce: Boolean = false,
+    autoCaptureSettleMs: Long = 450L,
+    captureSignal: Int = 0,
     onCaptured: (File) -> Unit,
     onChooseGallery: (() -> Unit)? = null,
     overlayContent: @Composable BoxScope.(takePhoto: () -> Unit, isCapturing: Boolean) -> Unit
@@ -139,32 +144,12 @@ fun ToolkitCameraCapture(
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
             .build()
     }
+    var cameraBound by remember { mutableStateOf(false) }
     var isCapturing by remember { mutableStateOf(false) }
-
-    DisposableEffect(lifecycleOwner) {
-        val future = ProcessCameraProvider.getInstance(context)
-        future.addListener({
-            runCatching {
-                val provider = future.get()
-                val preview = Preview.Builder().build().also {
-                    it.surfaceProvider = previewView.surfaceProvider
-                }
-                provider.unbindAll()
-                provider.bindToLifecycle(
-                    lifecycleOwner,
-                    CameraSelector.DEFAULT_BACK_CAMERA,
-                    preview,
-                    imageCapture
-                )
-            }
-        }, ContextCompat.getMainExecutor(context))
-        onDispose {
-            runCatching { if (future.isDone) future.get().unbindAll() }
-        }
-    }
+    var didAutoCapture by remember { mutableStateOf(false) }
 
     fun takePhoto() {
-        if (isCapturing) return
+        if (!cameraBound || isCapturing) return
         isCapturing = true
         val out = File(context.cacheDir, "tk_capture_${System.currentTimeMillis()}.jpg")
         val opts = ImageCapture.OutputFileOptions.Builder(out).build()
@@ -182,6 +167,44 @@ fun ToolkitCameraCapture(
                 }
             }
         )
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val future = ProcessCameraProvider.getInstance(context)
+        future.addListener({
+            runCatching {
+                val provider = future.get()
+                val preview = Preview.Builder().build().also {
+                    it.surfaceProvider = previewView.surfaceProvider
+                }
+                provider.unbindAll()
+                provider.bindToLifecycle(
+                    lifecycleOwner,
+                    CameraSelector.DEFAULT_BACK_CAMERA,
+                    preview,
+                    imageCapture
+                )
+                cameraBound = true
+            }
+        }, ContextCompat.getMainExecutor(context))
+        onDispose {
+            cameraBound = false
+            runCatching { if (future.isDone) future.get().unbindAll() }
+        }
+    }
+
+    LaunchedEffect(cameraBound, autoCaptureOnce) {
+        if (autoCaptureOnce && cameraBound && !didAutoCapture) {
+            didAutoCapture = true
+            delay(autoCaptureSettleMs)
+            takePhoto()
+        }
+    }
+
+    LaunchedEffect(captureSignal, cameraBound) {
+        if (captureSignal > 0 && cameraBound) {
+            takePhoto()
+        }
     }
 
     Box(

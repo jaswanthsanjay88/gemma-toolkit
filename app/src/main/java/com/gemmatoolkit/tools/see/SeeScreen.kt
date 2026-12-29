@@ -2,9 +2,12 @@ package com.gemmatoolkit.tools.see
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.SystemClock
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,14 +18,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -31,7 +31,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -40,11 +42,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -52,8 +57,12 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.gemmatoolkit.core.camera.ImagePrep
 import com.gemmatoolkit.core.camera.ToolkitCameraCapture
+import com.gemmatoolkit.core.cloud.ApiKeyStore
+import com.gemmatoolkit.core.cloud.GemmaCloudClient
 import com.gemmatoolkit.core.inference.LiteRtEngine
+import com.gemmatoolkit.core.input.LocalHardwareKeyBus
 import com.gemmatoolkit.core.speech.SpeechService
+import com.gemmatoolkit.core.speech.StreamingSentenceSpeaker
 import com.gemmatoolkit.core.theme.ToolkitThemeAccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -61,141 +70,254 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+private const val TAG = "SeeTiming"
+private const val SEE_MAX_IMAGE_DIM = 512
+
 private val SEE_SYSTEM_PROMPT = """
-You are See, an on-device visual reading and description assistant for blind and low-vision users.
+You are See, an instant on-device visual reading and description assistant for blind and low-vision users.
 Rules you must always follow:
 - ONLY read visible text and describe what is clearly shown in the photo.
 - Do NOT give navigation, walking, traffic, obstacle-avoidance, or safety advice. Never claim something is safe to eat, drink, take, cross, or touch.
-- If text is blurry, cut off, dark, or ambiguous, say clearly that you are unsure and suggest retaking the photo.
-- Answer concisely in 1 to 3 plain spoken sentences. Do not use markdown, bullet lists, or asterisks.
+- If text is blurry, cut off, dark, or ambiguous, say clearly that you are unsure.
+- Respond in 1 to 2 very short, crisp spoken sentences. No markdown, no bullet points, no asterisks.
 """.trimIndent()
 
-private sealed interface SeeUiState {
-    data object Camera : SeeUiState
-    data class Captured(val rawFile: File, val question: String) : SeeUiState
-    data class Thinking(val rawFile: File, val question: String, val status: String, val partial: String) : SeeUiState
-    data class Answer(val rawFile: File, val question: String, val answer: String, val isError: Boolean = false) : SeeUiState
+private sealed interface SeePhase {
+    data class WarmingUp(val status: String) : SeePhase
+    data object ReadyCamera : SeePhase
+    data class Error(val message: String) : SeePhase
 }
 
 @Composable
 fun SeeScreen(
     sharedEngine: LiteRtEngine,
+    apiKeyStore: ApiKeyStore,
+    cloudClient: GemmaCloudClient,
     speechService: SpeechService,
     onBack: () -> Unit
 ) {
     val tokens = ToolkitThemeAccess.tokens
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val keyBus = LocalHardwareKeyBus.current
 
-    var uiState by remember { mutableStateOf<SeeUiState>(SeeUiState.Camera) }
+    val hasApiKey = remember { apiKeyStore.hasKey() }
+
+    var phase by remember {
+        mutableStateOf<SeePhase>(
+            if (hasApiKey || sharedEngine.isInitialized) SeePhase.ReadyCamera
+            else SeePhase.WarmingUp("Warming up model…")
+        )
+    }
+
+    var captureSignal by remember { mutableIntStateOf(0) }
+    var isAnalyzing by remember { mutableStateOf(false) }
     var listening by remember { mutableStateOf(false) }
-    var voiceError by remember { mutableStateOf<String?>(null) }
+    var currentQuestion by remember { mutableStateOf("") }
+    var pendingQuestion by remember { mutableStateOf<String?>(null) }
+    var answerText by remember { mutableStateOf("") }
+    var metaLine by remember { mutableStateOf("") }
     var activeJob by remember { mutableStateOf<Job?>(null) }
-    var pendingListenFile by remember { mutableStateOf<File?>(null) }
+
+    // Warm up TTS immediately and load the on-device model BEFORE opening the camera.
+    LaunchedEffect(Unit) {
+        speechService.warmUpTts()
+        if (!hasApiKey && !sharedEngine.isInitialized) {
+            val spec = sharedEngine.currentSpec()
+            val file = sharedEngine.currentModelFile()
+            if (spec == null || file == null) {
+                phase = SeePhase.Error("No on-device model downloaded and no API key saved.")
+            } else {
+                val init = sharedEngine.ensureInitialized(spec, file) { msg ->
+                    phase = SeePhase.WarmingUp(msg)
+                }
+                phase = if (init.isSuccess) SeePhase.ReadyCamera
+                else SeePhase.Error(init.exceptionOrNull()?.message ?: "Could not load model.")
+            }
+        }
+    }
+
+    // Intercept Volume Down to capture again while See is open.
+    DisposableEffect(keyBus) {
+        keyBus.interceptVolumeDown = true
+        onDispose {
+            keyBus.interceptVolumeDown = false
+            activeJob?.cancel()
+            speechService.stopSpeaking()
+        }
+    }
+
+    LaunchedEffect(keyBus) {
+        keyBus.volumeDown.collect {
+            if (phase is SeePhase.ReadyCamera) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                pendingQuestion = null
+                captureSignal++
+            }
+        }
+    }
 
     val recognizer = remember(context) {
         speechService.createRecognizer(
             onListeningChanged = { listening = it },
             onResult = { spoken ->
-                voiceError = null
-                val targetFile = pendingListenFile ?: when (val s = uiState) {
-                    is SeeUiState.Captured -> s.rawFile
-                    is SeeUiState.Answer -> s.rawFile
-                    else -> null
-                }
-                if (targetFile != null) {
-                    uiState = SeeUiState.Captured(targetFile, spoken)
-                }
+                currentQuestion = spoken
+                pendingQuestion = spoken
+                captureSignal++
             },
-            onError = { msg -> voiceError = msg }
+            onError = { msg ->
+                metaLine = msg
+                speechService.speak(msg)
+            }
         )
     }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            activeJob?.cancel()
-            speechService.stopSpeaking()
-            runCatching { recognizer?.destroy() }
-        }
+    DisposableEffect(recognizer) {
+        onDispose { runCatching { recognizer?.destroy() } }
     }
 
-    fun startListeningForQuestion(file: File) {
+    fun startListening() {
         val sr = recognizer ?: run {
-            voiceError = "Speech recognition isn't available on this device."
+            metaLine = "Speech recognition isn't available on this device."
             return
         }
         speechService.stopSpeaking()
-        voiceError = null
-        pendingListenFile = file
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         listening = true
-        runCatching { sr.startListening(speechService.buildListenIntent("Ask what you want to know")) }
+        metaLine = "Listening for your question…"
+        runCatching { sr.startListening(speechService.buildListenIntent("Ask about what you're looking at")) }
             .onFailure {
                 listening = false
-                voiceError = "Could not start microphone."
+                metaLine = "Could not start microphone."
             }
     }
 
     val micLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        val file = pendingListenFile
-        if (granted && file != null) startListeningForQuestion(file)
-        else voiceError = "Microphone permission is needed to ask by voice."
+        if (granted) startListening()
+        else metaLine = "Microphone permission is needed to ask by voice."
     }
 
-    fun requestAskByVoice(file: File) {
-        pendingListenFile = file
+    fun requestSpokenQuestion() {
         val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
-        if (hasMic) startListeningForQuestion(file)
+        if (hasMic) startListening()
         else micLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
-    fun runQuery(rawFile: File, question: String) {
+    fun analyzePhoto(rawFile: File) {
+        val question = pendingQuestion?.takeIf { it.isNotBlank() }
+            ?: "Read any visible text or briefly describe what is in front of the camera."
+        pendingQuestion = null
+        currentQuestion = question
         activeJob?.cancel()
         speechService.stopSpeaking()
-        val finalQuestion = question.ifBlank { "Read any visible text and briefly describe what is in front of the camera." }
-        uiState = SeeUiState.Thinking(rawFile, finalQuestion, "Preparing photo…", "")
+        answerText = ""
+        isAnalyzing = true
+        metaLine = "Looking…"
 
+        val startMs = SystemClock.elapsedRealtime()
         activeJob = scope.launch {
             val prepared = withContext(Dispatchers.IO) {
-                runCatching { ImagePrep.prepareForModel(context, rawFile.absolutePath, "see_input.jpg", 1024) }
+                runCatching {
+                    ImagePrep.prepareForModel(
+                        context = context,
+                        sourcePath = rawFile.absolutePath,
+                        outputName = "see_fast_input.jpg",
+                        maxDim = SEE_MAX_IMAGE_DIM
+                    )
+                }
             }.getOrElse { err ->
-                val msg = err.message ?: "Could not read photo."
-                uiState = SeeUiState.Answer(rawFile, finalQuestion, msg, isError = true)
+                isAnalyzing = false
+                val msg = err.message ?: "Could not prepare photo."
+                answerText = msg
                 speechService.speak(msg)
                 return@launch
             }
 
-            val result = sharedEngine.generateWithImage(
-                systemPrompt = SEE_SYSTEM_PROMPT,
-                userPrompt = "User question: $finalQuestion\nReminder: Read and describe only. Do not give navigation or safety advice. Say if you are unsure.",
-                imageFile = prepared,
-                maxOutputTokens = 320,
-                temperature = 0.15,
-                onStatus = { status ->
-                    val current = uiState
-                    if (current is SeeUiState.Thinking) {
-                        uiState = current.copy(status = status)
-                    }
-                },
-                onStreamChunk = { partial ->
-                    val current = uiState
-                    if (current is SeeUiState.Thinking) {
-                        uiState = current.copy(partial = partial)
+            val userPrompt = "Question: $question\nKeep it very short (1-2 sentences). Read and describe only. Say if unsure."
+            var ttfwMs: Long? = null
+            var modeUsed = "on-device"
+            var cloudFallbackNote: String? = null
+
+            val apiKey = apiKeyStore.getKey()
+            var succeeded = false
+
+            if (!apiKey.isNullOrBlank()) {
+                modeUsed = "cloud(${GemmaCloudClient.MODEL_ID})"
+                val speaker = StreamingSentenceSpeaker(speechService) {
+                    if (ttfwMs == null) {
+                        ttfwMs = SystemClock.elapsedRealtime() - startMs
+                        Log.i(TAG, "mode=$modeUsed ttfw_ms=$ttfwMs")
                     }
                 }
-            )
-
-            result.onSuccess { answer ->
-                val clean = answer.ifBlank { "I'm not sure what is in this photo. Try retaking with clearer light." }
-                uiState = SeeUiState.Answer(rawFile, finalQuestion, clean)
-                speechService.speak(clean)
-            }.onFailure { err ->
-                val msg = err.message ?: "Could not analyze photo on this device."
-                uiState = SeeUiState.Answer(rawFile, finalQuestion, msg, isError = true)
-                speechService.speak(msg)
+                val cloudResult = cloudClient.streamWithImage(
+                    apiKey = apiKey,
+                    systemPrompt = SEE_SYSTEM_PROMPT,
+                    userPrompt = userPrompt,
+                    imageFile = prepared,
+                    maxOutputTokens = 160,
+                    temperature = 0.15
+                ) { delta, acc ->
+                    answerText = acc
+                    speaker.append(delta)
+                }
+                if (cloudResult.isSuccess && cloudResult.getOrDefault("").isNotBlank()) {
+                    speaker.finish()
+                    succeeded = true
+                    val totalMs = SystemClock.elapsedRealtime() - startMs
+                    val first = ttfwMs ?: totalMs
+                    Log.i(TAG, "mode=$modeUsed ttfw_ms=$first total_ms=$totalMs")
+                    metaLine = "Cloud (${GemmaCloudClient.MODEL_ID}) · ${formatSeconds(first)} to first word"
+                } else {
+                    Log.w(TAG, "Cloud failed, falling back to on-device: ${cloudResult.exceptionOrNull()?.message}")
+                    cloudFallbackNote = "Cloud unavailable — answered on-device."
+                    speechService.stopSpeaking()
+                    answerText = ""
+                    ttfwMs = null
+                }
             }
+
+            if (!succeeded) {
+                modeUsed = "on-device"
+                val onDeviceStartMs = SystemClock.elapsedRealtime()
+                val speaker = StreamingSentenceSpeaker(speechService) {
+                    if (ttfwMs == null) {
+                        ttfwMs = SystemClock.elapsedRealtime() - onDeviceStartMs
+                        Log.i(TAG, "mode=$modeUsed ttfw_ms=$ttfwMs")
+                    }
+                }
+                val localResult = sharedEngine.generateWithImage(
+                    systemPrompt = SEE_SYSTEM_PROMPT,
+                    userPrompt = userPrompt,
+                    imageFile = prepared,
+                    maxOutputTokens = 160,
+                    temperature = 0.15,
+                    onStatus = { status -> metaLine = status },
+                    onDelta = { delta, acc ->
+                        answerText = acc
+                        speaker.append(delta)
+                    }
+                )
+                localResult.onSuccess { text ->
+                    speaker.finish()
+                    val finalText = text.ifBlank { "I'm not sure what is in this photo." }
+                    answerText = finalText
+                    val totalMs = SystemClock.elapsedRealtime() - onDeviceStartMs
+                    val first = ttfwMs ?: totalMs
+                    Log.i(TAG, "mode=$modeUsed ttfw_ms=$first total_ms=$totalMs")
+                    val prefix = cloudFallbackNote?.let { "$it · " }.orEmpty()
+                    metaLine = "${prefix}On-device · ${formatSeconds(first)} to first word"
+                }.onFailure { err ->
+                    val msg = err.message ?: "Could not analyze photo."
+                    answerText = msg
+                    metaLine = cloudFallbackNote ?: "On-device failed."
+                    speechService.speak(msg)
+                }
+            }
+            isAnalyzing = false
         }
     }
 
@@ -205,12 +327,12 @@ fun SeeScreen(
             .background(tokens.headerBackground)
             .statusBarsPadding()
     ) {
-        // Minimal editorial header with back + centred title
+        // Minimal neutral grey header
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 60.dp)
-                .padding(horizontal = 8.dp)
+                .padding(horizontal = 24.dp)
         ) {
             TextButton(
                 onClick = {
@@ -236,7 +358,7 @@ fun SeeScreen(
             )
         }
 
-        // White 28dp sheet
+        // White 28dp sheet holding the instant camera + streamed spoken answer
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
@@ -246,260 +368,159 @@ fun SeeScreen(
             tonalElevation = 0.dp,
             shadowElevation = 0.dp
         ) {
-            when (val state = uiState) {
-                SeeUiState.Camera -> {
-                    ToolkitCameraCapture(
-                        permissionTitle = "Camera needed",
-                        permissionBody = "See uses your camera on-device to read text and describe objects aloud. It does not provide navigation or safety guidance.",
-                        captureLabel = "See camera",
-                        onCaptured = { file ->
-                            uiState = SeeUiState.Captured(file, "")
-                            speechService.speak("Photo taken. Tap Ask to speak a question, or tap Describe.")
-                        }
-                    ) { takePhoto, isCapturing ->
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .navigationBarsPadding()
-                                .padding(horizontal = 24.dp, vertical = 28.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                text = "Reads and describes only. Not for navigation or safety.",
-                                color = tokens.sheetBackground,
-                                style = MaterialTheme.typography.bodyMedium,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(tokens.foreground.copy(alpha = 0.72f))
-                                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                            )
-                            Spacer(Modifier.height(16.dp))
-                            Button(
-                                onClick = takePhoto,
-                                enabled = !isCapturing,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 56.dp),
-                                shape = CircleShape,
-                                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = tokens.accent,
-                                    contentColor = tokens.onAccent
-                                )
-                            ) {
-                                Text("Take photo", style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
-                    }
-                }
-
-                is SeeUiState.Captured -> {
+            when (val current = phase) {
+                is SeePhase.WarmingUp -> {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
                             .navigationBarsPadding()
                             .padding(horizontal = 24.dp, vertical = 32.dp),
-                        verticalArrangement = Arrangement.SpaceBetween
+                        verticalArrangement = Arrangement.Center
                     ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Preparing camera",
+                            color = tokens.muted,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = current.status,
+                            color = tokens.foreground,
+                            style = MaterialTheme.typography.headlineMedium,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                        )
+                        Spacer(Modifier.height(20.dp))
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(CircleShape),
+                            color = tokens.accent,
+                            trackColor = tokens.hairline,
+                            strokeCap = StrokeCap.Round,
+                            gapSize = 0.dp
+                        )
+                    }
+                }
+
+                is SeePhase.Error -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 24.dp, vertical = 32.dp),
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = "Unavailable",
+                            color = tokens.muted,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = current.message,
+                            color = tokens.foreground,
+                            style = MaterialTheme.typography.headlineMedium
+                        )
+                    }
+                }
+
+                SeePhase.ReadyCamera -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .navigationBarsPadding()
+                            .pointerInput(Unit) {
+                                detectTapGestures(
+                                    onLongPress = { requestSpokenQuestion() }
+                                )
+                            }
+                            .semantics {
+                                contentDescription = "See view. Press Volume Down to capture again. Press and hold anywhere to ask a spoken question."
+                            }
+                    ) {
+                        // Top live camera strip (automatically captures on open with no button press!)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(0.45f)
+                        ) {
+                            ToolkitCameraCapture(
+                                permissionTitle = "Camera needed",
+                                permissionBody = "See automatically captures and describes what's in front of you. It does not give navigation or safety advice.",
+                                captureLabel = "See camera",
+                                autoCaptureOnce = true,
+                                autoCaptureSettleMs = 450L,
+                                captureSignal = captureSignal,
+                                onCaptured = ::analyzePhoto
+                            ) { _, _ ->
+                                // No shutter button required: auto-captures on open, Volume Down retakes, hold asks.
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                                        .clip(CircleShape)
+                                        .background(tokens.foreground.copy(alpha = 0.65f))
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = if (listening) "Listening…" else "Hold to ask · Vol ↓ to capture",
+                                        color = tokens.sheetBackground,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(thickness = 1.dp, color = tokens.hairline)
+
+                        // Bottom live answer panel
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(0.55f)
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 24.dp, vertical = 22.dp)
+                        ) {
+                            if (metaLine.isNotBlank()) {
+                                Text(
+                                    text = metaLine,
+                                    color = tokens.muted,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                                Spacer(Modifier.height(8.dp))
+                            }
+                            if (isAnalyzing && answerText.isBlank()) {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(4.dp)
+                                        .clip(CircleShape),
+                                    color = tokens.accent,
+                                    trackColor = tokens.hairline,
+                                    strokeCap = StrokeCap.Round,
+                                    gapSize = 0.dp
+                                )
+                                Spacer(Modifier.height(12.dp))
+                            }
                             Text(
-                                text = "Question",
-                                color = tokens.muted,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = when {
-                                    listening -> "Listening…"
-                                    state.question.isNotBlank() -> state.question
-                                    else -> "What would you like to know?"
+                                text = answerText.ifBlank {
+                                    if (isAnalyzing) "Describing…" else "Point the camera at something."
                                 },
                                 color = tokens.foreground,
-                                style = MaterialTheme.typography.displaySmall.copy(fontSize = 30.sp, lineHeight = 36.sp),
+                                style = MaterialTheme.typography.headlineMedium.copy(fontSize = 24.sp, lineHeight = 31.sp),
                                 modifier = Modifier.semantics {
-                                    heading()
                                     liveRegion = LiveRegionMode.Polite
                                 }
                             )
-                            if (voiceError != null) {
-                                Spacer(Modifier.height(12.dp))
-                                Text(
-                                    text = voiceError.orEmpty(),
-                                    color = tokens.muted,
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                            }
-                        }
-
-                        // Strictly 3 buttons max
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Button(
-                                onClick = { runQuery(state.rawFile, state.question) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 54.dp),
-                                shape = CircleShape,
-                                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = tokens.accent,
-                                    contentColor = tokens.onAccent
-                                )
-                            ) {
-                                Text(
-                                    if (state.question.isBlank()) "Describe" else "Answer",
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                            }
-                            TextButton(
-                                onClick = { requestAskByVoice(state.rawFile) },
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Text(
-                                    if (listening) "Listening…" else "Ask by voice",
-                                    color = tokens.foreground,
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                            }
-                            TextButton(
-                                onClick = { uiState = SeeUiState.Camera },
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Text("Retake", color = tokens.muted, style = MaterialTheme.typography.bodyMedium)
-                            }
-                        }
-                    }
-                }
-
-                is SeeUiState.Thinking -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 24.dp, vertical = 32.dp),
-                        verticalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Text(
-                                text = state.status,
-                                color = tokens.muted,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-                            )
-                            Spacer(Modifier.height(14.dp))
-                            LinearProgressIndicator(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(4.dp)
-                                    .clip(CircleShape),
-                                color = tokens.accent,
-                                trackColor = tokens.hairline,
-                                strokeCap = StrokeCap.Round,
-                                gapSize = 0.dp
-                            )
-                            if (state.partial.isNotBlank()) {
-                                Spacer(Modifier.height(24.dp))
-                                Text(
-                                    text = state.partial,
-                                    color = tokens.foreground,
-                                    style = MaterialTheme.typography.headlineMedium
-                                )
-                            }
-                        }
-                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            TextButton(
-                                onClick = {
-                                    activeJob?.cancel()
-                                    uiState = SeeUiState.Captured(state.rawFile, state.question)
-                                },
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Text("Cancel", color = tokens.foreground, style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
-                    }
-                }
-
-                is SeeUiState.Answer -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .navigationBarsPadding(),
-                        verticalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 24.dp, vertical = 32.dp)
-                        ) {
-                            Text(
-                                text = state.question,
-                                color = tokens.muted,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                text = state.answer,
-                                color = tokens.foreground,
-                                style = MaterialTheme.typography.headlineMedium.copy(fontSize = 28.sp, lineHeight = 36.sp),
-                                modifier = Modifier.semantics {
-                                    heading()
-                                    liveRegion = LiveRegionMode.Assertive
-                                }
-                            )
-                            Spacer(Modifier.height(20.dp))
+                            Spacer(Modifier.height(16.dp))
                             HorizontalDivider(thickness = 1.dp, color = tokens.hairline)
-                            Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.height(10.dp))
                             Text(
-                                text = "Reads and describes only. Verify important details directly.",
+                                text = "Reads and describes only. Not for navigation or safety.",
                                 color = tokens.muted,
                                 style = MaterialTheme.typography.bodyMedium
                             )
-                        }
-
-                        // Strictly 3 buttons max
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 24.dp, vertical = 20.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Button(
-                                onClick = { speechService.speak(state.answer) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 54.dp),
-                                shape = CircleShape,
-                                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = tokens.accent,
-                                    contentColor = tokens.onAccent
-                                )
-                            ) {
-                                Text("Read aloud", style = MaterialTheme.typography.labelLarge)
-                            }
-                            TextButton(
-                                onClick = { requestAskByVoice(state.rawFile) },
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Text("Ask another question", color = tokens.foreground, style = MaterialTheme.typography.labelLarge)
-                            }
-                            TextButton(
-                                onClick = {
-                                    speechService.stopSpeaking()
-                                    uiState = SeeUiState.Camera
-                                },
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Text("New photo", color = tokens.muted, style = MaterialTheme.typography.bodyMedium)
-                            }
                         }
                     }
                 }
@@ -507,3 +528,6 @@ fun SeeScreen(
         }
     }
 }
+
+private fun formatSeconds(ms: Long): String =
+    String.format(java.util.Locale.US, "%.2fs", ms / 1000.0)
