@@ -10,11 +10,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import com.gemmatoolkit.core.inference.LiteRtEngine
 import com.gemmatoolkit.core.tool.GemmaTool
 import javax.inject.Inject
 
 class ClassNotesTool @Inject constructor(
-    private val session: ClassNotesSession
+    private val session: ClassNotesSession,
+    private val sharedEngine: LiteRtEngine
 ) : GemmaTool {
     override val id: String = "classnotes"
     override val title: String = "Class notes"
@@ -53,6 +55,7 @@ class ClassNotesTool @Inject constructor(
     override fun EntryScreen(onBack: () -> Unit) {
         ClassNotesScreen(
             session = session,
+            sharedEngine = sharedEngine,
             onBack = onBack
         )
     }

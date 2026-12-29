@@ -34,7 +34,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -76,10 +78,13 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gemmatoolkit.core.theme.ToolkitThemeAccess
 import com.gemmatoolkit.core.theme.rememberReducedMotion
+import com.gemmatoolkit.core.inference.LiteRtEngine
 import com.gemmatoolkit.core.ui.BackArrowIcon
 import com.gemmatoolkit.core.ui.MicIcon
 import com.gemmatoolkit.core.ui.PauseBarsIcon
 import com.gemmatoolkit.core.ui.PlayTriangleIcon
+import com.gemmatoolkit.core.ui.SearchIcon
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -88,16 +93,90 @@ import java.util.Locale
 @Composable
 fun ClassNotesScreen(
     session: ClassNotesSession,
+    sharedEngine: LiteRtEngine,
     onBack: () -> Unit
 ) {
     val tokens = ToolkitThemeAccess.tokens
     val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val reducedMotion = rememberReducedMotion()
     val state by session.state.collectAsStateWithLifecycle()
     val savedNotes by session.savedNotes.collectAsStateWithLifecycle()
 
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Notes, 1 = Transcript
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Notes, 1 = Transcript, 2 = Quiz
+    var searchQuery by remember { mutableStateOf("") }
+    var renameTarget by remember { mutableStateOf<SavedClassNote?>(null) }
+    var renameDraft by remember { mutableStateOf("") }
+    var deleteTarget by remember { mutableStateOf<SavedClassNote?>(null) }
+    var quizGenerating by remember { mutableStateOf(false) }
+    var quizError by remember { mutableStateOf<String?>(null) }
     var feedback by remember { mutableStateOf<String?>(null) }
+
+    val filteredNotes = remember(savedNotes, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) savedNotes
+        else savedNotes.filter {
+            it.title.lowercase().contains(q) ||
+                it.transcript.lowercase().contains(q) ||
+                it.summary.lowercase().contains(q)
+        }
+    }
+
+    val activeQuizPack = remember(state.quizJson) { QuizParser.parseStored(state.quizJson) }
+
+    fun generateQuizForCurrent() {
+        val transcript = state.transcript.trim()
+        if (!QuizParser.hasEnoughSpeech(transcript)) {
+            quizError = "Too little speech to build a quiz. Record more of the lesson and try again."
+            return
+        }
+        quizGenerating = true
+        quizError = null
+        scope.launch {
+            val sys = """
+                You create study quizzes and flashcards strictly from a classroom transcript.
+                Respond ONLY with a single valid JSON object (no markdown fences):
+                {
+                  "insufficient_speech": false,
+                  "questions": [
+                    {
+                      "question": "...",
+                      "options": ["Option A", "Option B", "Option C", "Option D"],
+                      "correct_index": 0,
+                      "explanation": "Short reason based only on the transcript.",
+                      "source_line": "Exact quote from the transcript."
+                    }
+                  ],
+                  "flashcards": [
+                    {"front": "Term or question", "back": "Answer", "source_line": "Exact quote from transcript."}
+                  ]
+                }
+                Rules:
+                - Create 5 to 10 multiple-choice questions and 4 to 8 flashcards ONLY from what was said.
+                - Each question must have 4 distinct options and exactly ONE correct_index (0..3).
+                - If there isn't enough factual content in the transcript, set "insufficient_speech": true and leave arrays empty.
+            """.trimIndent()
+            val res = sharedEngine.generateText(
+                systemPrompt = sys,
+                userPrompt = "Build a quiz and flashcards strictly from this transcript:\n\n$transcript",
+                maxOutputTokens = 1024,
+                temperature = 0.1
+            )
+            res.onSuccess { raw ->
+                when (val parsed = QuizParser.parseAndValidate(raw, transcript)) {
+                    is QuizParseResult.Valid -> {
+                        session.setQuizJson(parsed.rawJson)
+                        quizError = null
+                    }
+                    is QuizParseResult.TooLittleSpeech -> quizError = parsed.reason
+                    is QuizParseResult.Invalid -> quizError = parsed.reason
+                }
+            }.onFailure { err ->
+                quizError = err.message ?: "Could not generate quiz."
+            }
+            quizGenerating = false
+        }
+    }
 
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -254,55 +333,85 @@ fun ClassNotesScreen(
 
                         if (savedNotes.isNotEmpty()) {
                             HorizontalDivider(thickness = 1.dp, color = tokens.hairline)
-                            Text(
-                                text = "Saved recordings",
-                                color = tokens.muted,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp)
-                            )
-                            LazyColumn(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f)
-                                    .padding(horizontal = 16.dp),
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                items(savedNotes, key = { it.id }) { note ->
-                                    Surface(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable(role = Role.Button) {
-                                                selectedTab = if (note.summary.isNotBlank()) 0 else 1
-                                                session.openSavedNote(note)
-                                            },
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = tokens.itemContainer,
-                                        tonalElevation = 0.dp
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    placeholder = { Text("Search recordings") },
+                                    leadingIcon = {
+                                        SearchIcon(tint = tokens.muted, modifier = Modifier.size(18.dp))
+                                    },
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = tokens.foreground,
+                                        unfocusedBorderColor = tokens.hairline,
+                                        cursorColor = tokens.accent
+                                    )
+                                )
+
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    items(filteredNotes, key = { it.id }) { note ->
+                                        Surface(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable(role = Role.Button) {
+                                                    selectedTab = if (note.summary.isNotBlank()) 0 else 1
+                                                    quizError = null
+                                                    session.openSavedNote(note)
+                                                },
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = tokens.itemContainer,
+                                            tonalElevation = 0.dp
                                         ) {
-                                            Text(
-                                                text = "${formatDate(note.createdAtMs)} · ${formatTimer(note.durationSeconds)}",
-                                                color = tokens.muted,
-                                                style = MaterialTheme.typography.bodyMedium
-                                            )
-                                            Spacer(Modifier.height(4.dp))
-                                            Text(
-                                                text = note.summary.ifBlank { note.transcript }
-                                                    .lineSequence()
-                                                    .firstOrNull { it.isNotBlank() }
-                                                    .orEmpty()
-                                                    .ifBlank { "Class note" },
-                                                color = tokens.foreground,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                                style = MaterialTheme.typography.titleLarge
-                                            )
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)
+                                            ) {
+                                                Text(
+                                                    text = note.title.ifBlank { "Class note" },
+                                                    color = tokens.foreground,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    style = MaterialTheme.typography.titleLarge
+                                                )
+                                                Spacer(Modifier.height(2.dp))
+                                                Text(
+                                                    text = "${formatDate(note.createdAtMs)} · ${formatTimer(note.durationSeconds)}",
+                                                    color = tokens.muted,
+                                                    style = MaterialTheme.typography.bodyMedium
+                                                )
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                                ) {
+                                                    TextButton(
+                                                        onClick = {
+                                                            renameTarget = note
+                                                            renameDraft = note.title
+                                                        }
+                                                    ) {
+                                                        Text("Rename", color = tokens.foreground, style = MaterialTheme.typography.labelSmall)
+                                                    }
+                                                    TextButton(
+                                                        onClick = { deleteTarget = note }
+                                                    ) {
+                                                        Text("Delete", color = tokens.muted, style = MaterialTheme.typography.labelSmall)
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
+                                    item { Spacer(Modifier.height(12.dp)) }
                                 }
-                                item { Spacer(Modifier.height(16.dp)) }
                             }
                         }
                     }
@@ -489,7 +598,6 @@ fun ClassNotesScreen(
                 }
 
                 ClassNotesPhase.Result -> {
-                    val activeText = if (selectedTab == 0) state.summary else state.transcript
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -502,106 +610,107 @@ fun ClassNotesScreen(
                             contentColor = tokens.foreground,
                             divider = { HorizontalDivider(thickness = 1.dp, color = tokens.hairline) }
                         ) {
-                            Tab(
-                                selected = selectedTab == 0,
-                                onClick = { selectedTab = 0 },
-                                text = {
-                                    Text(
-                                        "Notes",
-                                        color = if (selectedTab == 0) tokens.foreground else tokens.muted,
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                }
-                            )
-                            Tab(
-                                selected = selectedTab == 1,
-                                onClick = { selectedTab = 1 },
-                                text = {
-                                    Text(
-                                        "Transcript",
-                                        color = if (selectedTab == 1) tokens.foreground else tokens.muted,
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                }
-                            )
-                        }
-
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 24.dp, vertical = 20.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = activeText,
-                                onValueChange = { updated ->
-                                    if (selectedTab == 0) session.setSummary(updated)
-                                    else session.setTranscript(updated)
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text(if (selectedTab == 0) "Notes" else "Transcript") },
-                                shape = RoundedCornerShape(16.dp),
-                                minLines = 8,
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = tokens.foreground,
-                                    unfocusedBorderColor = tokens.hairline,
-                                    focusedLabelColor = tokens.foreground,
-                                    cursorColor = tokens.accent
+                            listOf("Notes", "Transcript", "Quiz").forEachIndexed { idx, label ->
+                                Tab(
+                                    selected = selectedTab == idx,
+                                    onClick = { selectedTab = idx },
+                                    text = {
+                                        Text(
+                                            label,
+                                            color = if (selectedTab == idx) tokens.foreground else tokens.muted,
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                    }
                                 )
-                            )
-                            if (feedback != null) {
-                                Spacer(Modifier.height(10.dp))
-                                Text(feedback.orEmpty(), color = tokens.muted, style = MaterialTheme.typography.bodyMedium)
                             }
                         }
 
-                        HorizontalDivider(thickness = 1.dp, color = tokens.hairline)
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 24.dp, vertical = 18.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Button(
-                                onClick = ::copyNotes,
+                        if (selectedTab == 2) {
+                            QuizTabContent(
+                                quizPack = activeQuizPack,
+                                isGenerating = quizGenerating,
+                                errorMessage = quizError,
+                                onGenerate = ::generateQuizForCurrent
+                            )
+                        } else {
+                            val activeText = if (selectedTab == 0) state.summary else state.transcript
+                            Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 50.dp),
-                                shape = CircleShape,
-                                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = tokens.itemContainer,
-                                    contentColor = tokens.foreground
-                                )
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(horizontal = 24.dp, vertical = 20.dp)
                             ) {
-                                Text("Copy", style = MaterialTheme.typography.labelLarge)
-                            }
-                            Button(
-                                onClick = ::shareNotes,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 50.dp),
-                                shape = CircleShape,
-                                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = tokens.accent,
-                                    contentColor = tokens.onAccent
+                                OutlinedTextField(
+                                    value = activeText,
+                                    onValueChange = { updated ->
+                                        if (selectedTab == 0) session.setSummary(updated)
+                                        else session.setTranscript(updated)
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    label = { Text(if (selectedTab == 0) "Notes" else "Transcript") },
+                                    shape = RoundedCornerShape(16.dp),
+                                    minLines = 8,
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = tokens.foreground,
+                                        unfocusedBorderColor = tokens.hairline,
+                                        focusedLabelColor = tokens.foreground,
+                                        cursorColor = tokens.accent
+                                    )
                                 )
-                            ) {
-                                Text("Share", style = MaterialTheme.typography.labelLarge)
+                                if (feedback != null) {
+                                    Spacer(Modifier.height(10.dp))
+                                    Text(feedback.orEmpty(), color = tokens.muted, style = MaterialTheme.typography.bodyMedium)
+                                }
                             }
-                        }
 
-                        if (state.activeNoteId != null) {
-                            Box(
+                            HorizontalDivider(thickness = 1.dp, color = tokens.hairline)
+
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(bottom = 12.dp),
-                                contentAlignment = Alignment.Center
+                                    .padding(horizontal = 24.dp, vertical = 18.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                TextButton(onClick = { session.deleteSavedNote(state.activeNoteId!!) }) {
-                                    Text("Delete note", color = tokens.muted, style = MaterialTheme.typography.bodyMedium)
+                                Button(
+                                    onClick = ::copyNotes,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 50.dp),
+                                    shape = CircleShape,
+                                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = tokens.itemContainer,
+                                        contentColor = tokens.foreground
+                                    )
+                                ) {
+                                    Text("Copy", style = MaterialTheme.typography.labelLarge)
+                                }
+                                Button(
+                                    onClick = ::shareNotes,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 50.dp),
+                                    shape = CircleShape,
+                                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = tokens.accent,
+                                        contentColor = tokens.onAccent
+                                    )
+                                ) {
+                                    Text("Share", style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+
+                            if (state.activeNoteId != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 12.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    TextButton(onClick = { session.deleteSavedNote(state.activeNoteId!!) }) {
+                                        Text("Delete note", color = tokens.muted, style = MaterialTheme.typography.bodyMedium)
+                                    }
                                 }
                             }
                         }
@@ -609,6 +718,63 @@ fun ClassNotesScreen(
                 }
             }
         }
+    }
+
+    renameTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            containerColor = tokens.sheetBackground,
+            titleContentColor = tokens.foreground,
+            title = { Text("Rename recording") },
+            text = {
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    label = { Text("Title") }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (renameDraft.isNotBlank()) {
+                        session.renameNote(target.id, renameDraft.trim())
+                    }
+                    renameTarget = null
+                }) {
+                    Text("Save", color = tokens.foreground)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTarget = null }) {
+                    Text("Cancel", color = tokens.muted)
+                }
+            }
+        )
+    }
+
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            containerColor = tokens.sheetBackground,
+            titleContentColor = tokens.foreground,
+            textContentColor = tokens.muted,
+            title = { Text("Delete \"${target.title}\"?") },
+            text = { Text("Removes its saved audio, transcript, notes, and quiz.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    session.deleteSavedNote(target.id)
+                    deleteTarget = null
+                }) {
+                    Text("Delete", color = tokens.foreground)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) {
+                    Text("Cancel", color = tokens.muted)
+                }
+            }
+        )
     }
 }
 

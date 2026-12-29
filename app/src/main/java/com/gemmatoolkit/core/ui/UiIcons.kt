@@ -117,3 +117,41 @@ fun PlayTriangleIcon(tint: Color, modifier: Modifier) {
         drawPath(p, tint)
     }
 }
+
+@Composable
+fun CheckIcon(tint: Color, modifier: Modifier) {
+    Canvas(modifier) {
+        val s = size.minDimension / 24f
+        scale(s, s, Offset.Zero) {
+            val path = Path().apply {
+                moveTo(5f, 12.5f)
+                lineTo(10f, 17.5f)
+                lineTo(19f, 7f)
+            }
+            drawPath(path, tint, style = Stroke(width = 2.4f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+    }
+}
+
+@Composable
+fun CrossIcon(tint: Color, modifier: Modifier) {
+    Canvas(modifier) {
+        val s = size.minDimension / 24f
+        scale(s, s, Offset.Zero) {
+            drawLine(tint, Offset(6f, 6f), Offset(18f, 18f), strokeWidth = 2.4f, cap = StrokeCap.Round)
+            drawLine(tint, Offset(18f, 6f), Offset(6f, 18f), strokeWidth = 2.4f, cap = StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+fun SearchIcon(tint: Color, modifier: Modifier) {
+    Canvas(modifier) {
+        val s = size.minDimension / 24f
+        scale(s, s, Offset.Zero) {
+            val stroke = Stroke(width = 1.9f, cap = StrokeCap.Round)
+            drawCircle(tint, radius = 6.5f, center = Offset(10.5f, 10.5f), style = stroke)
+            drawLine(tint, Offset(15.5f, 15.5f), Offset(20f, 20f), strokeWidth = 1.9f, cap = StrokeCap.Round)
+        }
+    }
+}

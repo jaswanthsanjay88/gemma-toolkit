@@ -80,12 +80,13 @@ private const val TAG = "SeeTiming"
 private const val SEE_MAX_IMAGE_DIM = 512
 
 private val SEE_SYSTEM_PROMPT = """
-You are See, an instant on-device visual reading and description assistant for blind and low-vision users.
+You are See, an instant visual reading and description assistant for blind and low-vision users.
 Rules you must always follow:
-- ONLY read visible text and describe what is clearly shown in the photo.
-- Do NOT give navigation, walking, traffic, obstacle-avoidance, or safety advice. Never claim something is safe to eat, drink, take, cross, or touch.
-- If text is blurry, cut off, dark, or ambiguous, say clearly that you are unsure.
-- Respond in 1 to 2 very short, crisp spoken sentences. No markdown, no bullet points, no asterisks.
+- Name the main object, say what it is, where it sits in the frame (left, centre, or right), and what the user can do with it (such as where the handle, button, cap, opening, or label is).
+- If the user asks "can I go?" or about a path or walking: warn about visible obstacles first. Never say it is safe, clear, or OK, and never tell them to walk. Always end with: "I can't judge if it's safe. Check with your cane or a guide."
+- If nothing is clearly visible or detected, say exactly: "I can't tell from this picture."
+- If the image is dark, blurred, or covered, say so and ask them to adjust.
+- Keep it to 1 to 3 short spoken sentences. No markdown, no bullet lists, no asterisks.
 """.trimIndent()
 
 private sealed interface SeePhase {
@@ -227,6 +228,30 @@ fun SeeScreen(
 
         val startMs = SystemClock.elapsedRealtime()
         activeJob = scope.launch {
+            val qualityCheck = withContext(Dispatchers.Default) {
+                runCatching {
+                    val bmp = ImagePrep.loadBitmapWithExif(rawFile.absolutePath, maxDim = 256)
+                    if (bmp != null) {
+                        val q = SeeSafetyGuard.assessImageQuality(bmp)
+                        bmp.recycle()
+                        q
+                    } else {
+                        SeeSafetyGuard.QualityResult(isUsable = false, reasonMessage = SeeSafetyGuard.CANT_TELL_RESPONSE)
+                    }
+                }.getOrDefault(SeeSafetyGuard.QualityResult(isUsable = true))
+            }
+            if (!qualityCheck.isUsable) {
+                val msg = SeeSafetyGuard.enforcePolicy(
+                    qualityCheck.reasonMessage ?: SeeSafetyGuard.CANT_TELL_RESPONSE,
+                    question
+                )
+                isAnalyzing = false
+                answerText = msg
+                metaLine = "Image check"
+                speechService.speak(msg)
+                return@launch
+            }
+
             val prepared = withContext(Dispatchers.IO) {
                 runCatching {
                     ImagePrep.prepareForModel(
@@ -244,7 +269,16 @@ fun SeeScreen(
                 return@launch
             }
 
-            val userPrompt = "Question: $question\nKeep it very short (1-2 sentences). Read and describe only. Say if unsure."
+            val userPrompt = buildString {
+                append("Question: ").append(question).append('\n')
+                append("Name the main object, say where it sits (left, centre, right), and what the user can do with it (handle, cap, button, label). ")
+                if (SeeSafetyGuard.isPathOrSafetyQuestion(question)) {
+                    append("This is a path question: warn about visible obstacles first, never say it is safe or clear or tell them to walk, and end with: \"")
+                    append(SeeSafetyGuard.PATH_SAFETY_DISCLAIMER).append("\"")
+                } else {
+                    append("If nothing is clearly visible, say \"I can't tell from this picture.\"")
+                }
+            }
             var ttfwMs: Long? = null
             var modeUsed = "on-device"
             var cloudFallbackNote: String? = null
@@ -260,19 +294,27 @@ fun SeeScreen(
                         Log.i(TAG, "mode=$modeUsed ttfw_ms=$ttfwMs")
                     }
                 }
+                val isPath = SeeSafetyGuard.isPathOrSafetyQuestion(question)
                 val cloudResult = cloudClient.streamWithImage(
                     apiKey = apiKey,
                     systemPrompt = SEE_SYSTEM_PROMPT,
                     userPrompt = userPrompt,
                     imageFile = prepared,
-                    maxOutputTokens = 160,
+                    maxOutputTokens = 180,
                     temperature = 0.15
                 ) { delta, acc ->
-                    answerText = acc
-                    speaker.append(delta)
+                    answerText = if (isPath) SeeSafetyGuard.enforcePolicy(acc, question) else acc
+                    if (!isPath) speaker.append(delta)
                 }
                 if (cloudResult.isSuccess && cloudResult.getOrDefault("").isNotBlank()) {
-                    speaker.finish()
+                    val enforced = SeeSafetyGuard.enforcePolicy(cloudResult.getOrDefault(""), question)
+                    answerText = enforced
+                    if (isPath) {
+                        speechService.speak(enforced)
+                        ttfwMs = SystemClock.elapsedRealtime() - startMs
+                    } else {
+                        speaker.finish()
+                    }
                     succeeded = true
                     val totalMs = SystemClock.elapsedRealtime() - startMs
                     val first = ttfwMs ?: totalMs
@@ -290,6 +332,7 @@ fun SeeScreen(
             if (!succeeded) {
                 modeUsed = "on-device"
                 val onDeviceStartMs = SystemClock.elapsedRealtime()
+                val isPath = SeeSafetyGuard.isPathOrSafetyQuestion(question)
                 val speaker = StreamingSentenceSpeaker(speechService) {
                     if (ttfwMs == null) {
                         ttfwMs = SystemClock.elapsedRealtime() - onDeviceStartMs
@@ -300,18 +343,23 @@ fun SeeScreen(
                     systemPrompt = SEE_SYSTEM_PROMPT,
                     userPrompt = userPrompt,
                     imageFile = prepared,
-                    maxOutputTokens = 160,
+                    maxOutputTokens = 180,
                     temperature = 0.15,
                     onStatus = { status -> metaLine = status },
                     onDelta = { delta, acc ->
-                        answerText = acc
-                        speaker.append(delta)
+                        answerText = if (isPath) SeeSafetyGuard.enforcePolicy(acc, question) else acc
+                        if (!isPath) speaker.append(delta)
                     }
                 )
                 localResult.onSuccess { text ->
-                    speaker.finish()
-                    val finalText = text.ifBlank { "I'm not sure what is in this photo." }
-                    answerText = finalText
+                    val enforced = SeeSafetyGuard.enforcePolicy(text, question)
+                    answerText = enforced
+                    if (isPath) {
+                        speechService.speak(enforced)
+                        ttfwMs = SystemClock.elapsedRealtime() - onDeviceStartMs
+                    } else {
+                        speaker.finish()
+                    }
                     val totalMs = SystemClock.elapsedRealtime() - onDeviceStartMs
                     val first = ttfwMs ?: totalMs
                     Log.i(TAG, "mode=$modeUsed ttfw_ms=$first total_ms=$totalMs")

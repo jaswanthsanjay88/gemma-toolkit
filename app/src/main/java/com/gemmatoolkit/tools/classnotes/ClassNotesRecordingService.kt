@@ -54,6 +54,9 @@ data class ClassNotesState(
     val summary: String = "",
     val statusMessage: String = "",
     val activeNoteId: String? = null,
+    val title: String = "",
+    val audioDirPath: String = "",
+    val quizJson: String = "",
     val waveform: List<Float> = emptyList()
 )
 
@@ -76,6 +79,9 @@ class ClassNotesSession @Inject constructor(
             elapsedSeconds = note.durationSeconds,
             transcript = note.transcript,
             summary = note.summary,
+            title = note.title,
+            audioDirPath = note.audioDirPath,
+            quizJson = note.quizJson,
             activeNoteId = note.id,
             statusMessage = ""
         )
@@ -83,12 +89,27 @@ class ClassNotesSession @Inject constructor(
 
     fun setTranscript(text: String) {
         _state.update { it.copy(transcript = text) }
-        persistCurrent()
+        val id = _state.value.activeNoteId ?: return
+        repository.updateTranscript(id, text)
     }
 
     fun setSummary(text: String) {
         _state.update { it.copy(summary = text) }
-        persistCurrent()
+        val id = _state.value.activeNoteId ?: return
+        repository.updateSummary(id, text)
+    }
+
+    fun setQuizJson(json: String) {
+        _state.update { it.copy(quizJson = json) }
+        val id = _state.value.activeNoteId ?: return
+        repository.updateQuizJson(id, json)
+    }
+
+    fun renameNote(id: String, newTitle: String) {
+        repository.rename(id, newTitle)
+        if (_state.value.activeNoteId == id) {
+            _state.update { it.copy(title = newTitle) }
+        }
     }
 
     fun deleteSavedNote(id: String) {
@@ -96,21 +117,6 @@ class ClassNotesSession @Inject constructor(
         if (_state.value.activeNoteId == id) {
             _state.value = ClassNotesState()
         }
-    }
-
-    fun persistCurrent() {
-        val cur = _state.value
-        val id = cur.activeNoteId ?: return
-        if (cur.transcript.isBlank() && cur.summary.isBlank()) return
-        repository.save(
-            SavedClassNote(
-                id = id,
-                createdAtMs = id.toLongOrNull() ?: System.currentTimeMillis(),
-                durationSeconds = cur.elapsedSeconds,
-                transcript = cur.transcript,
-                summary = cur.summary
-            )
-        )
     }
 
     fun backToIdle() {
@@ -207,6 +213,7 @@ class ClassNotesRecordingService : Service() {
                 summary = "",
                 statusMessage = "Recording on this phone",
                 activeNoteId = sessionId,
+                audioDirPath = sessionDir.absolutePath,
                 waveform = List(WAVEFORM_BARS) { 0.08f }
             )
         }
@@ -425,18 +432,30 @@ class ClassNotesRecordingService : Service() {
             temperature = 0.15
         )
         val summaryText = result.getOrDefault("").trim()
+        val rawTitle = sharedEngine.generateText(
+            systemPrompt = "Generate a concise 3 to 6 word title for this class note. Output ONLY the title, no quotes or punctuation.",
+            userPrompt = transcript.take(600),
+            maxOutputTokens = 24,
+            temperature = 0.1
+        ).getOrDefault("")
+        val finalTitle = QuizParser.extractTitleWords(rawTitle, transcript)
+
         val finalNote = SavedClassNote(
             id = sessionId,
+            title = finalTitle,
             createdAtMs = sessionId.toLongOrNull() ?: System.currentTimeMillis(),
             durationSeconds = cur.elapsedSeconds,
+            audioDirPath = cur.audioDirPath,
             transcript = transcript,
-            summary = summaryText
+            summary = summaryText,
+            quizJson = ""
         )
         repository.save(finalNote)
         session.update {
             it.copy(
                 phase = ClassNotesPhase.Result,
                 isStopping = false,
+                title = finalTitle,
                 summary = summaryText,
                 transcript = transcript,
                 activeNoteId = sessionId,
