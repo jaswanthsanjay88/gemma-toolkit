@@ -28,8 +28,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -50,7 +48,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.gemmatoolkit.core.cloud.ApiKeyStore
 import com.gemmatoolkit.core.cloud.GemmaCloudClient
@@ -82,7 +79,10 @@ fun SettingsScreen(
     sharedEngine: LiteRtEngine,
     downloadController: ModelDownloadController,
     apiKeyStore: ApiKeyStore,
+    cloudClient: GemmaCloudClient,
     speechService: SpeechService,
+    useCloudEngine: Boolean,
+    onCloudEngineChanged: (Boolean) -> Unit,
     onModelChanged: (ModelSpec) -> Unit,
     onOpenOnboarding: () -> Unit,
     onBack: () -> Unit
@@ -95,9 +95,8 @@ fun SettingsScreen(
 
     var showModelSheet by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
-    var showApiKeyDialog by remember { mutableStateOf(false) }
+    var showCloudSheet by remember { mutableStateOf(false) }
     var showLanguageSheet by remember { mutableStateOf(false) }
-    var apiKeyDraft by remember { mutableStateOf("") }
 
     val modelFile = selectedModel?.let { prefs.modelFile(it) }
     val storageBytes = modelFile?.takeIf { it.exists() }?.length() ?: 0L
@@ -153,7 +152,88 @@ fun SettingsScreen(
                     .padding(horizontal = 20.dp, vertical = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // AI engine section — placed FIRST in Settings
+                SectionHeader("AI engine")
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = tokens.itemContainer,
+                    tonalElevation = 0.dp
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (useCloudEngine) "Cloud · ${GemmaCloudClient.MODEL_ID}" else "On-device",
+                                    color = tokens.foreground,
+                                    style = MaterialTheme.typography.titleLarge
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = if (hasApiKey) "API key saved (encrypted)" else "No API key saved",
+                                    color = tokens.muted,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                            EngineSwitchChip(
+                                useCloud = useCloudEngine,
+                                onSelectOnDevice = {
+                                    prefs.setUseCloudEngine(false)
+                                    onCloudEngineChanged(false)
+                                },
+                                onSelectCloud = {
+                                    if (apiKeyStore.hasKey() && prefs.hasCloudConsent()) {
+                                        prefs.setUseCloudEngine(true)
+                                        onCloudEngineChanged(true)
+                                    } else {
+                                        showCloudSheet = true
+                                    }
+                                }
+                            )
+                        }
+                        Text(
+                            text = "Cloud applies to See and Notice to calendar when online; falls back to on-device on error. Audio stays on this phone. RedPen stays on-device.",
+                            color = tokens.muted,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { showCloudSheet = true },
+                                shape = CircleShape,
+                                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = tokens.sheetBackground,
+                                    contentColor = tokens.foreground
+                                )
+                            ) {
+                                Text(if (hasApiKey) "Manage key" else "Add key", style = MaterialTheme.typography.labelLarge)
+                            }
+                            if (hasApiKey) {
+                                TextButton(
+                                    onClick = {
+                                        apiKeyStore.clearKey()
+                                        prefs.setUseCloudEngine(false)
+                                        hasApiKey = false
+                                        onCloudEngineChanged(false)
+                                    }
+                                ) {
+                                    Text("Remove", color = tokens.muted, style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Model section
+                Spacer(Modifier.height(4.dp))
                 SectionHeader("Model")
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -222,59 +302,6 @@ fun SettingsScreen(
                                         .heightIn(min = 44.dp)
                                 ) {
                                     Text("Download", color = tokens.foreground, style = MaterialTheme.typography.labelLarge)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // API key section
-                Spacer(Modifier.height(4.dp))
-                SectionHeader("Google AI Studio")
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = tokens.itemContainer,
-                    tonalElevation = 0.dp
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = if (hasApiKey) "API key saved (encrypted)" else "No API key added",
-                            color = tokens.foreground,
-                            style = MaterialTheme.typography.titleLarge
-                        )
-                        Text(
-                            text = "Optional. Uses ${GemmaCloudClient.MODEL_ID} for See when online; photos are sent to Google. Falls back to on-device if offline.",
-                            color = tokens.muted,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = {
-                                    apiKeyDraft = ""
-                                    showApiKeyDialog = true
-                                },
-                                shape = CircleShape,
-                                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = tokens.sheetBackground,
-                                    contentColor = tokens.foreground
-                                )
-                            ) {
-                                Text(if (hasApiKey) "Replace key" else "Add key", style = MaterialTheme.typography.labelLarge)
-                            }
-                            if (hasApiKey) {
-                                TextButton(
-                                    onClick = {
-                                        apiKeyStore.clearKey()
-                                        hasApiKey = false
-                                    }
-                                ) {
-                                    Text("Remove", color = tokens.muted, style = MaterialTheme.typography.labelLarge)
                                 }
                             }
                         }
@@ -395,48 +422,20 @@ fun SettingsScreen(
         )
     }
 
-    if (showApiKeyDialog) {
-        AlertDialog(
-            onDismissRequest = { showApiKeyDialog = false },
-            containerColor = tokens.sheetBackground,
-            titleContentColor = tokens.foreground,
-            textContentColor = tokens.muted,
-            title = { Text("Google AI Studio key") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Photos and questions are sent to Google (${GemmaCloudClient.MODEL_ID}). Falls back to on-device if offline or on error.")
-                    OutlinedTextField(
-                        value = apiKeyDraft,
-                        onValueChange = { apiKeyDraft = it },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        label = { Text("API key") },
-                        shape = RoundedCornerShape(16.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = tokens.foreground,
-                            unfocusedBorderColor = tokens.hairline,
-                            focusedLabelColor = tokens.foreground,
-                            cursorColor = tokens.accent
-                        )
-                    )
-                }
+    if (showCloudSheet) {
+        CloudEngineSheet(
+            apiKeyStore = apiKeyStore,
+            cloudClient = cloudClient,
+            prefs = prefs,
+            onDismiss = { showCloudSheet = false },
+            onEnabledCloud = {
+                hasApiKey = apiKeyStore.hasKey()
+                onCloudEngineChanged(true)
+                showCloudSheet = false
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (apiKeyDraft.isNotBlank()) {
-                        apiKeyStore.saveKey(apiKeyDraft)
-                        hasApiKey = apiKeyStore.hasKey()
-                        apiKeyDraft = ""
-                        showApiKeyDialog = false
-                    }
-                }) {
-                    Text("Save", color = tokens.foreground)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showApiKeyDialog = false }) {
-                    Text("Cancel", color = tokens.muted)
-                }
+            onKeyRemoved = {
+                hasApiKey = false
+                onCloudEngineChanged(false)
             }
         )
     }

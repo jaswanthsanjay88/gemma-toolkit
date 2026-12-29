@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
 import com.gemmatoolkit.core.cloud.ApiKeyStore
+import com.gemmatoolkit.core.cloud.GemmaCloudClient
 import com.gemmatoolkit.core.download.ModelDownloadController
 import com.gemmatoolkit.core.inference.LiteRtEngine
 import com.gemmatoolkit.core.input.HardwareKeyBus
@@ -39,6 +40,9 @@ class MainActivity : ComponentActivity() {
     lateinit var apiKeyStore: ApiKeyStore
 
     @Inject
+    lateinit var cloudClient: GemmaCloudClient
+
+    @Inject
     lateinit var speechService: SpeechService
 
     private val keyBus = HardwareKeyBus()
@@ -66,6 +70,7 @@ class MainActivity : ComponentActivity() {
                     downloadController = downloadController,
                     sharedEngine = sharedEngine,
                     apiKeyStore = apiKeyStore,
+                    cloudClient = cloudClient,
                     speechService = speechService,
                     startOnHome = startOnHome
                 )

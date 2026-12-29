@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gemmatoolkit.core.cloud.ApiKeyStore
+import com.gemmatoolkit.core.cloud.GemmaCloudClient
 import com.gemmatoolkit.core.download.ModelDownloadController
 import com.gemmatoolkit.core.inference.LiteRtEngine
 import com.gemmatoolkit.core.model.DeviceCapability
@@ -54,6 +55,7 @@ fun ToolkitShell(
     downloadController: ModelDownloadController,
     sharedEngine: LiteRtEngine,
     apiKeyStore: ApiKeyStore,
+    cloudClient: GemmaCloudClient,
     speechService: SpeechService,
     startOnHome: Boolean = false
 ) {
@@ -65,6 +67,10 @@ fun ToolkitShell(
     }
 
     var hasApiKey by remember { mutableStateOf(apiKeyStore.hasKey()) }
+    var useCloudEngine by remember {
+        mutableStateOf(prefs.getUseCloudEngine() && apiKeyStore.hasKey() && prefs.hasCloudConsent())
+    }
+    var showCloudSheet by remember { mutableStateOf(false) }
 
     val downloadFlow = remember(selectedModel) {
         val spec = selectedModel
@@ -132,20 +138,25 @@ fun ToolkitShell(
                                 downloadController.cancelDownload(spec)
                             }
                         },
-                        onSaveApiKey = { key ->
-                            apiKeyStore.saveKey(key)
-                            hasApiKey = apiKeyStore.hasKey()
-                            if (hasApiKey) route = ToolkitRoute.Home
-                        },
-                        onClearApiKey = {
-                            apiKeyStore.clearKey()
-                            hasApiKey = false
-                        },
+                        onOpenCloudSheet = { showCloudSheet = true },
                         onStartApp = { route = ToolkitRoute.Home }
                     )
 
                     ToolkitRoute.Home -> HomeScreen(
                         tools = toolRegistry.all,
+                        useCloudEngine = useCloudEngine,
+                        onSelectOnDevice = {
+                            prefs.setUseCloudEngine(false)
+                            useCloudEngine = false
+                        },
+                        onSelectCloud = {
+                            if (apiKeyStore.hasKey() && prefs.hasCloudConsent()) {
+                                prefs.setUseCloudEngine(true)
+                                useCloudEngine = true
+                            } else {
+                                showCloudSheet = true
+                            }
+                        },
                         sharedTransitionScope = this@SharedTransitionLayout,
                         animatedVisibilityScope = this@AnimatedContent,
                         onOpenTool = { tool -> route = ToolkitRoute.Tool(tool.id) },
@@ -183,7 +194,13 @@ fun ToolkitShell(
                                 sharedEngine = sharedEngine,
                                 downloadController = downloadController,
                                 apiKeyStore = apiKeyStore,
+                                cloudClient = cloudClient,
                                 speechService = speechService,
+                                useCloudEngine = useCloudEngine,
+                                onCloudEngineChanged = { enabled ->
+                                    hasApiKey = apiKeyStore.hasKey()
+                                    useCloudEngine = enabled
+                                },
                                 onModelChanged = { spec -> selectedModel = spec },
                                 onOpenOnboarding = { route = ToolkitRoute.Onboarding },
                                 onBack = { route = ToolkitRoute.Home }
@@ -229,6 +246,27 @@ fun ToolkitShell(
                         }
                     }
                 }
+            }
+
+            if (showCloudSheet) {
+                CloudEngineSheet(
+                    apiKeyStore = apiKeyStore,
+                    cloudClient = cloudClient,
+                    prefs = prefs,
+                    onDismiss = { showCloudSheet = false },
+                    onEnabledCloud = {
+                        hasApiKey = apiKeyStore.hasKey()
+                        useCloudEngine = true
+                        showCloudSheet = false
+                        if (route is ToolkitRoute.Onboarding) {
+                            route = ToolkitRoute.Home
+                        }
+                    },
+                    onKeyRemoved = {
+                        hasApiKey = false
+                        useCloudEngine = false
+                    }
+                )
             }
         }
     }

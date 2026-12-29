@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -67,9 +68,12 @@ import com.gemmatoolkit.core.cloud.ApiKeyStore
 import com.gemmatoolkit.core.cloud.GemmaCloudClient
 import com.gemmatoolkit.core.inference.LiteRtEngine
 import com.gemmatoolkit.core.input.LocalHardwareKeyBus
+import com.gemmatoolkit.core.model.ToolkitPrefs
 import com.gemmatoolkit.core.speech.SpeechService
 import com.gemmatoolkit.core.speech.StreamingSentenceSpeaker
 import com.gemmatoolkit.core.theme.ToolkitThemeAccess
+import com.gemmatoolkit.ui.CloudEngineSheet
+import com.gemmatoolkit.ui.EngineSwitchChip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -101,6 +105,7 @@ fun SeeScreen(
     sharedEngine: LiteRtEngine,
     apiKeyStore: ApiKeyStore,
     cloudClient: GemmaCloudClient,
+    prefs: ToolkitPrefs,
     speechService: SpeechService,
     onBack: () -> Unit
 ) {
@@ -110,11 +115,14 @@ fun SeeScreen(
     val haptics = LocalHapticFeedback.current
     val keyBus = LocalHardwareKeyBus.current
 
-    val hasApiKey = remember { apiKeyStore.hasKey() }
+    var useCloud by remember {
+        mutableStateOf(prefs.getUseCloudEngine() && apiKeyStore.hasKey() && prefs.hasCloudConsent())
+    }
+    var showCloudSheet by remember { mutableStateOf(false) }
 
     var phase by remember {
         mutableStateOf<SeePhase>(
-            if (hasApiKey || sharedEngine.isInitialized) SeePhase.ReadyCamera
+            if (useCloud || sharedEngine.isInitialized) SeePhase.ReadyCamera
             else SeePhase.WarmingUp("Warming up model…")
         )
     }
@@ -125,17 +133,19 @@ fun SeeScreen(
     var currentQuestion by remember { mutableStateOf("") }
     var pendingQuestion by remember { mutableStateOf<String?>(null) }
     var answerText by remember { mutableStateOf("") }
+    var answerEngineLabel by remember { mutableStateOf("") }
     var metaLine by remember { mutableStateOf("") }
     var activeJob by remember { mutableStateOf<Job?>(null) }
 
-    // Warm up TTS immediately and load the on-device model BEFORE opening the camera.
-    LaunchedEffect(Unit) {
+    // Warm up TTS immediately and load the on-device model BEFORE opening the camera when in on-device mode.
+    LaunchedEffect(useCloud) {
         speechService.warmUpTts()
-        if (!hasApiKey && !sharedEngine.isInitialized) {
+        if (!useCloud && !sharedEngine.isInitialized) {
+            phase = SeePhase.WarmingUp("Warming up model…")
             val spec = sharedEngine.currentSpec()
             val file = sharedEngine.currentModelFile()
             if (spec == null || file == null) {
-                phase = SeePhase.Error("No on-device model downloaded and no API key saved.")
+                phase = SeePhase.Error("No on-device model downloaded. Switch to Cloud or download a model.")
             } else {
                 val init = sharedEngine.ensureInitialized(spec, file) { msg ->
                     phase = SeePhase.WarmingUp(msg)
@@ -143,6 +153,8 @@ fun SeeScreen(
                 phase = if (init.isSuccess) SeePhase.ReadyCamera
                 else SeePhase.Error(init.exceptionOrNull()?.message ?: "Could not load model.")
             }
+        } else if (useCloud) {
+            phase = SeePhase.ReadyCamera
         }
     }
 
@@ -223,6 +235,7 @@ fun SeeScreen(
         activeJob?.cancel()
         speechService.stopSpeaking()
         answerText = ""
+        answerEngineLabel = ""
         isAnalyzing = true
         metaLine = "Looking…"
 
@@ -282,8 +295,10 @@ fun SeeScreen(
             var ttfwMs: Long? = null
             var modeUsed = "on-device"
             var cloudFallbackNote: String? = null
+            val localModelLabel = sharedEngine.currentSpec()?.displayName ?: "Gemma 4"
 
-            val apiKey = apiKeyStore.getKey()
+            val shouldTryCloud = useCloud && prefs.hasCloudConsent()
+            val apiKey = if (shouldTryCloud) apiKeyStore.getKey() else null
             var succeeded = false
 
             if (!apiKey.isNullOrBlank()) {
@@ -309,6 +324,7 @@ fun SeeScreen(
                 if (cloudResult.isSuccess && cloudResult.getOrDefault("").isNotBlank()) {
                     val enforced = SeeSafetyGuard.enforcePolicy(cloudResult.getOrDefault(""), question)
                     answerText = enforced
+                    answerEngineLabel = "Cloud · ${GemmaCloudClient.MODEL_ID}"
                     if (isPath) {
                         speechService.speak(enforced)
                         ttfwMs = SystemClock.elapsedRealtime() - startMs
@@ -319,10 +335,11 @@ fun SeeScreen(
                     val totalMs = SystemClock.elapsedRealtime() - startMs
                     val first = ttfwMs ?: totalMs
                     Log.i(TAG, "mode=$modeUsed ttfw_ms=$first total_ms=$totalMs")
-                    metaLine = "Cloud (${GemmaCloudClient.MODEL_ID}) · ${formatSeconds(first)} to first word"
+                    metaLine = "${formatSeconds(first)} to first word"
                 } else {
-                    Log.w(TAG, "Cloud failed, falling back to on-device: ${cloudResult.exceptionOrNull()?.message}")
-                    cloudFallbackNote = "Cloud unavailable — answered on-device."
+                    val cloudErr = GemmaCloudClient.toCloudError(cloudResult.exceptionOrNull())
+                    Log.w(TAG, "Cloud failed, falling back to on-device: ${cloudErr.userMessage}")
+                    cloudFallbackNote = "${cloudErr.userMessage} Falling back to on-device."
                     speechService.stopSpeaking()
                     answerText = ""
                     ttfwMs = null
@@ -354,6 +371,7 @@ fun SeeScreen(
                 localResult.onSuccess { text ->
                     val enforced = SeeSafetyGuard.enforcePolicy(text, question)
                     answerText = enforced
+                    answerEngineLabel = "On-device · $localModelLabel"
                     if (isPath) {
                         speechService.speak(enforced)
                         ttfwMs = SystemClock.elapsedRealtime() - onDeviceStartMs
@@ -364,10 +382,14 @@ fun SeeScreen(
                     val first = ttfwMs ?: totalMs
                     Log.i(TAG, "mode=$modeUsed ttfw_ms=$first total_ms=$totalMs")
                     val prefix = cloudFallbackNote?.let { "$it · " }.orEmpty()
-                    metaLine = "${prefix}On-device · ${formatSeconds(first)} to first word"
+                    metaLine = "${prefix}${formatSeconds(first)} to first word"
                 }.onFailure { err ->
-                    val msg = err.message ?: "Could not analyze photo."
+                    val msg = buildString {
+                        if (cloudFallbackNote != null) append(cloudFallbackNote).append(' ')
+                        append(err.message ?: "No on-device model ready.")
+                    }
                     answerText = msg
+                    answerEngineLabel = "No answer"
                     metaLine = cloudFallbackNote ?: "On-device failed."
                     speechService.speak(msg)
                 }
@@ -421,12 +443,49 @@ fun SeeScreen(
             tonalElevation = 0.dp,
             shadowElevation = 0.dp
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    EngineSwitchChip(
+                        useCloud = useCloud,
+                        onSelectOnDevice = {
+                            prefs.setUseCloudEngine(false)
+                            useCloud = false
+                        },
+                        onSelectCloud = {
+                            if (apiKeyStore.hasKey() && prefs.hasCloudConsent()) {
+                                prefs.setUseCloudEngine(true)
+                                useCloud = true
+                            } else {
+                                showCloudSheet = true
+                            }
+                        }
+                    )
+                    if (answerEngineLabel.isNotBlank()) {
+                        Text(
+                            text = answerEngineLabel,
+                            color = tokens.muted,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+                HorizontalDivider(thickness = 1.dp, color = tokens.hairline)
+
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (val current = phase) {
                 is SeePhase.WarmingUp -> {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .navigationBarsPadding()
                             .padding(horizontal = 24.dp, vertical = 32.dp),
                         verticalArrangement = Arrangement.Center
                     ) {
@@ -460,7 +519,6 @@ fun SeeScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .navigationBarsPadding()
                             .padding(horizontal = 24.dp, vertical = 32.dp),
                         verticalArrangement = Arrangement.Center
                     ) {
@@ -482,7 +540,6 @@ fun SeeScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .navigationBarsPadding()
                             .pointerInput(Unit) {
                                 detectTapGestures(
                                     onLongPress = { requestSpokenQuestion() }
@@ -581,7 +638,25 @@ fun SeeScreen(
                     }
                 }
             }
+            }
+            }
         }
+    }
+
+    if (showCloudSheet) {
+        CloudEngineSheet(
+            apiKeyStore = apiKeyStore,
+            cloudClient = cloudClient,
+            prefs = prefs,
+            onDismiss = { showCloudSheet = false },
+            onEnabledCloud = {
+                useCloud = true
+                showCloudSheet = false
+            },
+            onKeyRemoved = {
+                useCloud = false
+            }
+        )
     }
 }
 

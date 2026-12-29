@@ -17,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -63,6 +65,9 @@ private val ToolItemShape = RoundedCornerShape(16.dp)
 @Composable
 fun HomeScreen(
     tools: List<GemmaTool>,
+    useCloudEngine: Boolean,
+    onSelectOnDevice: () -> Unit,
+    onSelectCloud: () -> Unit,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
     onOpenTool: (GemmaTool) -> Unit,
@@ -205,19 +210,38 @@ fun HomeScreen(
                     .fillMaxSize()
                     .navigationBarsPadding()
             ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    EngineSwitchChip(
+                        useCloud = useCloudEngine,
+                        onSelectOnDevice = onSelectOnDevice,
+                        onSelectCloud = onSelectCloud
+                    )
+                    Text(
+                        text = if (useCloudEngine) "Cloud · See & Notices" else "On-device",
+                        color = tokens.muted,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+
                 if (listening || voiceMessage != null) {
                     Text(
-                        text = if (listening) "Listening… say RedPen, See, Form helper, or Class notes." else voiceMessage.orEmpty(),
+                        text = if (listening) "Listening… say a tool name." else voiceMessage.orEmpty(),
                         color = if (listening) tokens.foreground else tokens.muted,
                         style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp)
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
                     )
                 }
 
                 // Tonal 16dp rounded containers with a small gap, description above name
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(tools, key = { it.id }) { tool ->

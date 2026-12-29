@@ -17,7 +17,8 @@ import javax.inject.Inject
 
 class FormHelperTool @Inject constructor(
     private val sharedEngine: LiteRtEngine,
-    private val speechService: SpeechService
+    private val speechService: SpeechService,
+    private val historyRepository: FormHistoryRepository
 ) : GemmaTool {
     override val id: String = "formhelper"
     override val title: String = "Form helper"
@@ -50,6 +51,7 @@ class FormHelperTool @Inject constructor(
         FormHelperScreen(
             sharedEngine = sharedEngine,
             speechService = speechService,
+            historyRepository = historyRepository,
             onBack = onBack
         )
     }

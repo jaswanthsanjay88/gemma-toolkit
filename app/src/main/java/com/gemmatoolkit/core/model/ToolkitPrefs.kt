@@ -42,6 +42,18 @@ class ToolkitPrefs @Inject constructor(
         prefs.edit().putString(KEY_SPEECH_LANG, tag).apply()
     }
 
+    fun getUseCloudEngine(): Boolean = prefs.getBoolean(KEY_USE_CLOUD_ENGINE, false)
+
+    fun setUseCloudEngine(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_USE_CLOUD_ENGINE, enabled).apply()
+    }
+
+    fun hasCloudConsent(): Boolean = prefs.getBoolean(KEY_CLOUD_CONSENT, false)
+
+    fun setCloudConsent(consented: Boolean) {
+        prefs.edit().putBoolean(KEY_CLOUD_CONSENT, consented).apply()
+    }
+
     fun resolveActiveModel(report: DeviceReport): ModelSpec? {
         val saved = ModelSpec.fromId(getSelectedModelId())
         return saved ?: report.recommendedModel
@@ -69,5 +81,7 @@ class ToolkitPrefs @Inject constructor(
         private const val KEY_BACKEND_PREFIX = "working_backend_"
         private const val KEY_SPEECH_RATE = "speech_rate"
         private const val KEY_SPEECH_LANG = "speech_lang_tag"
+        private const val KEY_USE_CLOUD_ENGINE = "use_cloud_engine"
+        private const val KEY_CLOUD_CONSENT = "cloud_consent_accepted"
     }
 }

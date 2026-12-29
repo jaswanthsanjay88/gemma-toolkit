@@ -5,6 +5,8 @@ plugins {
     id("com.google.dagger.hilt.android")
 }
 
+val buildAllAbis = providers.gradleProperty("buildAllAbis").orNull == "true"
+
 android {
     namespace = "com.gemmatoolkit"
     compileSdk = 37
@@ -16,8 +18,22 @@ android {
         versionCode = 1
         versionName = "1.0"
 
-        ndk {
-            abiFilters += listOf("arm64-v8a")
+        if (!buildAllAbis) {
+            ndk {
+                abiFilters += listOf("arm64-v8a")
+            }
+        }
+    }
+
+    if (buildAllAbis) {
+        // LiteRT-LM 0.21.0 provides native libraries for arm64-v8a and x86_64 only.
+        splits {
+            abi {
+                isEnable = true
+                reset()
+                include("arm64-v8a", "x86_64")
+                isUniversalApk = true
+            }
         }
     }
 

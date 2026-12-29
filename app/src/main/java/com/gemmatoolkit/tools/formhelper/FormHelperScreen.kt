@@ -2,13 +2,17 @@ package com.gemmatoolkit.tools.formhelper
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,9 +24,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -37,9 +43,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
-import com.gemmatoolkit.core.ui.BackArrowIcon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,26 +56,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gemmatoolkit.core.camera.ImagePrep
 import com.gemmatoolkit.core.camera.ToolkitCameraCapture
 import com.gemmatoolkit.core.inference.LiteRtEngine
 import com.gemmatoolkit.core.speech.SpeechService
 import com.gemmatoolkit.core.theme.ToolkitThemeAccess
+import com.gemmatoolkit.core.ui.BackArrowIcon
+import com.gemmatoolkit.core.ui.SearchIcon
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.File
+import java.text.DateFormat
+import java.util.Date
 
 private val FORM_SYSTEM_PROMPT = """
 You are Form helper, an assistant that reads a photo of a paper form and explains each field in plain everyday language.
@@ -91,10 +103,24 @@ data class FormFieldItem(
 )
 
 private sealed interface FormUiState {
+    data object History : FormUiState
     data object Camera : FormUiState
     data class Scanning(val status: String, val partial: String) : FormUiState
-    data class FieldList(val fields: List<FormFieldItem>) : FormUiState
-    data class AnswerField(val fields: List<FormFieldItem>, val index: Int) : FormUiState
+    data class FieldList(
+        val recordId: String,
+        val title: String,
+        val createdAtMs: Long,
+        val fields: List<FormFieldItem>,
+        val photoBytes: ByteArray?
+    ) : FormUiState
+    data class AnswerField(
+        val recordId: String,
+        val title: String,
+        val createdAtMs: Long,
+        val fields: List<FormFieldItem>,
+        val photoBytes: ByteArray?,
+        val index: Int
+    ) : FormUiState
     data class Error(val message: String) : FormUiState
 }
 
@@ -103,17 +129,46 @@ private sealed interface FormUiState {
 fun FormHelperScreen(
     sharedEngine: LiteRtEngine,
     speechService: SpeechService,
+    historyRepository: FormHistoryRepository,
     onBack: () -> Unit
 ) {
     val tokens = ToolkitThemeAccess.tokens
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var uiState by remember { mutableStateOf<FormUiState>(FormUiState.Camera) }
+    val summaries by historyRepository.summaries.collectAsStateWithLifecycle()
+    var searchQuery by remember { mutableStateOf("") }
+    var uiState by remember { mutableStateOf<FormUiState>(FormUiState.History) }
     var listening by remember { mutableStateOf(false) }
     var voiceError by remember { mutableStateOf<String?>(null) }
     var activeJob by remember { mutableStateOf<Job?>(null) }
     var pendingFieldIndex by remember { mutableIntStateOf(-1) }
+    var showDeleteAllConfirm by remember { mutableStateOf(false) }
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var renameDraft by remember { mutableStateOf("") }
+    var pendingDeleteId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        historyRepository.refresh()
+    }
+
+    fun persistUpdate(
+        recordId: String,
+        title: String,
+        createdAtMs: Long,
+        fields: List<FormFieldItem>,
+        photoBytes: ByteArray?
+    ) {
+        scope.launch {
+            val sanitized = historyRepository.updateRecord(recordId, title, createdAtMs, fields)
+            val cur = uiState
+            if (cur is FormUiState.FieldList && cur.recordId == recordId) {
+                uiState = cur.copy(title = title, fields = sanitized, photoBytes = photoBytes)
+            } else if (cur is FormUiState.AnswerField && cur.recordId == recordId) {
+                uiState = cur.copy(title = title, fields = sanitized, photoBytes = photoBytes)
+            }
+        }
+    }
 
     val recognizer = remember(context) {
         speechService.createRecognizer(
@@ -122,10 +177,17 @@ fun FormHelperScreen(
                 voiceError = null
                 val current = uiState
                 if (current is FormUiState.AnswerField) {
+                    val field = current.fields[current.index]
+                    val stored = SensitiveDataMasker.maskForStorage(field.label, spoken)
                     val updated = current.fields.toMutableList()
-                    updated[current.index] = updated[current.index].copy(answer = spoken)
+                    updated[current.index] = field.copy(answer = stored)
                     uiState = current.copy(fields = updated)
-                    speechService.speak("Saved: $spoken")
+                    persistUpdate(current.recordId, current.title, current.createdAtMs, updated, current.photoBytes)
+                    if (stored == SensitiveDataMasker.MASKED_PLACEHOLDER) {
+                        speechService.speak("Sensitive number detected. Masked and not saved.")
+                    } else {
+                        speechService.speak("Saved: $spoken")
+                    }
                 }
             },
             onError = { msg -> voiceError = msg }
@@ -204,7 +266,14 @@ fun FormHelperScreen(
                 if (fields.isEmpty()) {
                     uiState = FormUiState.Error("Couldn't detect clear form fields. Try retaking with brighter light and flat paper.")
                 } else {
-                    uiState = FormUiState.FieldList(fields)
+                    val saved = historyRepository.saveNew(fields = fields, photoFile = prepared)
+                    uiState = FormUiState.FieldList(
+                        recordId = saved.id,
+                        title = saved.title,
+                        createdAtMs = saved.createdAtMs,
+                        fields = saved.fields,
+                        photoBytes = saved.photoBytes
+                    )
                 }
             }.onFailure { err ->
                 uiState = FormUiState.Error(err.message ?: "Could not read form on this device.")
@@ -241,14 +310,31 @@ fun FormHelperScreen(
             navigationIcon = {
                 IconButton(
                     onClick = {
-                        val cur = uiState
-                        if (cur is FormUiState.AnswerField) {
-                            speechService.stopSpeaking()
-                            uiState = FormUiState.FieldList(cur.fields)
-                        } else {
-                            activeJob?.cancel()
-                            speechService.stopSpeaking()
-                            onBack()
+                        when (val cur = uiState) {
+                            is FormUiState.AnswerField -> {
+                                speechService.stopSpeaking()
+                                persistUpdate(cur.recordId, cur.title, cur.createdAtMs, cur.fields, cur.photoBytes)
+                                uiState = FormUiState.FieldList(
+                                    recordId = cur.recordId,
+                                    title = cur.title,
+                                    createdAtMs = cur.createdAtMs,
+                                    fields = cur.fields,
+                                    photoBytes = cur.photoBytes
+                                )
+                            }
+                            is FormUiState.FieldList, FormUiState.Camera, is FormUiState.Error -> {
+                                activeJob?.cancel()
+                                speechService.stopSpeaking()
+                                uiState = FormUiState.History
+                            }
+                            is FormUiState.Scanning -> {
+                                activeJob?.cancel()
+                                uiState = FormUiState.History
+                            }
+                            FormUiState.History -> {
+                                speechService.stopSpeaking()
+                                onBack()
+                            }
                         }
                     },
                     modifier = Modifier.semantics { contentDescription = "Back" }
@@ -273,6 +359,150 @@ fun FormHelperScreen(
             shadowElevation = 0.dp
         ) {
             when (val state = uiState) {
+                FormUiState.History -> {
+                    val filtered = remember(summaries, searchQuery) {
+                        val q = searchQuery.trim().lowercase()
+                        if (q.isEmpty()) summaries else summaries.filter { it.searchText.contains(q) }
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 20.dp, vertical = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "Encrypted on this phone. ID, bank, and card numbers are masked and not saved.",
+                            color = tokens.muted,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+
+                        Button(
+                            onClick = { uiState = FormUiState.Camera },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp),
+                            shape = CircleShape,
+                            elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = tokens.accent,
+                                contentColor = tokens.onAccent
+                            )
+                        ) {
+                            Text("Scan form", style = MaterialTheme.typography.labelLarge)
+                        }
+
+                        if (summaries.isNotEmpty()) {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                leadingIcon = {
+                                    SearchIcon(tint = tokens.muted, modifier = Modifier.size(18.dp))
+                                },
+                                placeholder = { Text("Search saved forms", color = tokens.muted) },
+                                shape = RoundedCornerShape(16.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = tokens.foreground,
+                                    unfocusedBorderColor = tokens.hairline,
+                                    cursorColor = tokens.accent
+                                )
+                            )
+                        }
+
+                        if (summaries.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Saved forms (${filtered.size})",
+                                    color = tokens.muted,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.semantics { heading() }
+                                )
+                                TextButton(onClick = { showDeleteAllConfirm = true }) {
+                                    Text("Delete all", color = tokens.muted, style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+
+                        if (filtered.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (summaries.isEmpty()) "No saved forms yet." else "No forms match your search.",
+                                    color = tokens.muted,
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                                contentPadding = PaddingValues(bottom = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                items(filtered, key = { it.id }) { item ->
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(role = Role.Button) {
+                                                scope.launch {
+                                                    val loaded = historyRepository.loadRecord(item.id)
+                                                    if (loaded != null) {
+                                                        uiState = FormUiState.FieldList(
+                                                            recordId = loaded.id,
+                                                            title = loaded.title,
+                                                            createdAtMs = loaded.createdAtMs,
+                                                            fields = loaded.fields,
+                                                            photoBytes = loaded.photoBytes
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = tokens.itemContainer,
+                                        tonalElevation = 0.dp
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 18.dp, vertical = 16.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "${formatDate(item.createdAtMs)} · ${item.answeredCount}/${item.fieldCount} answered",
+                                                    color = tokens.muted,
+                                                    style = MaterialTheme.typography.bodyMedium
+                                                )
+                                                Spacer(Modifier.height(4.dp))
+                                                Text(
+                                                    text = item.title,
+                                                    color = tokens.foreground,
+                                                    style = MaterialTheme.typography.titleLarge
+                                                )
+                                            }
+                                            TextButton(onClick = { pendingDeleteId = item.id }) {
+                                                Text("Delete", color = tokens.muted, style = MaterialTheme.typography.labelLarge)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 FormUiState.Camera -> {
                     ToolkitCameraCapture(
                         permissionTitle = "Camera needed",
@@ -353,7 +583,7 @@ fun FormHelperScreen(
                             TextButton(
                                 onClick = {
                                     activeJob?.cancel()
-                                    uiState = FormUiState.Camera
+                                    uiState = FormUiState.History
                                 },
                                 modifier = Modifier.heightIn(min = 48.dp)
                             ) {
@@ -364,6 +594,11 @@ fun FormHelperScreen(
                 }
 
                 is FormUiState.FieldList -> {
+                    val photoBitmap = remember(state.photoBytes) {
+                        state.photoBytes?.let { bytes ->
+                            runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
+                        }
+                    }
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -374,18 +609,72 @@ fun FormHelperScreen(
                                 .weight(1f)
                                 .fillMaxWidth()
                         ) {
-                            item { Spacer(Modifier.height(8.dp)) }
+                            item {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = formatDate(state.createdAtMs),
+                                                color = tokens.muted,
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                            Text(
+                                                text = state.title,
+                                                color = tokens.foreground,
+                                                style = MaterialTheme.typography.titleLarge
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = {
+                                                renameDraft = state.title
+                                                showRenameDialog = true
+                                            }
+                                        ) {
+                                            Text("Rename", color = tokens.foreground, style = MaterialTheme.typography.labelLarge)
+                                        }
+                                    }
+                                    if (photoBitmap != null) {
+                                        Image(
+                                            bitmap = photoBitmap,
+                                            contentDescription = "Saved form photo",
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(160.dp)
+                                                .clip(RoundedCornerShape(16.dp)),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(thickness = 1.dp, color = tokens.hairline)
+                            }
                             itemsIndexed(state.fields) { idx, field ->
+                                val isSensitive = SensitiveDataMasker.isSensitiveLabel(field.label)
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 84.dp)
                                         .clickable(role = Role.Button) {
                                             voiceError = null
-                                            uiState = FormUiState.AnswerField(state.fields, idx)
+                                            uiState = FormUiState.AnswerField(
+                                                recordId = state.recordId,
+                                                title = state.title,
+                                                createdAtMs = state.createdAtMs,
+                                                fields = state.fields,
+                                                photoBytes = state.photoBytes,
+                                                index = idx
+                                            )
                                             speechService.speak("${field.label}. ${field.explanation}")
                                         }
-                                        .padding(horizontal = 24.dp, vertical = 20.dp)
+                                        .padding(horizontal = 24.dp, vertical = 18.dp)
                                         .semantics(mergeDescendants = true) {
                                             contentDescription = buildString {
                                                 append("${field.label}. ${field.explanation}")
@@ -394,7 +683,11 @@ fun FormHelperScreen(
                                         }
                                 ) {
                                     Text(
-                                        text = if (field.answer.isNotBlank()) "Answered · ${field.answer}" else field.explanation,
+                                        text = when {
+                                            field.answer.isNotBlank() -> "Saved · ${field.answer}"
+                                            isSensitive -> "${field.explanation} (masked — not saved)"
+                                            else -> field.explanation
+                                        },
                                         color = if (field.answer.isNotBlank()) tokens.foreground else tokens.muted,
                                         style = MaterialTheme.typography.bodyMedium
                                     )
@@ -402,24 +695,30 @@ fun FormHelperScreen(
                                     Text(
                                         text = field.label,
                                         color = tokens.foreground,
-                                        style = MaterialTheme.typography.displaySmall.copy(fontSize = 26.sp, lineHeight = 32.sp)
+                                        style = MaterialTheme.typography.displaySmall.copy(fontSize = 24.sp, lineHeight = 30.sp)
                                     )
                                 }
                                 HorizontalDivider(thickness = 1.dp, color = tokens.hairline)
                             }
                         }
 
-                        Box(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 24.dp, vertical = 16.dp),
-                            contentAlignment = Alignment.Center
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
+                            TextButton(
+                                onClick = { pendingDeleteId = state.recordId },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text("Delete", color = tokens.muted, style = MaterialTheme.typography.labelLarge)
+                            }
                             TextButton(
                                 onClick = { uiState = FormUiState.Camera },
                                 modifier = Modifier.heightIn(min = 48.dp)
                             ) {
-                                Text("Scan another form", color = tokens.foreground, style = MaterialTheme.typography.labelLarge)
+                                Text("Scan another", color = tokens.foreground, style = MaterialTheme.typography.labelLarge)
                             }
                         }
                     }
@@ -427,12 +726,13 @@ fun FormHelperScreen(
 
                 is FormUiState.AnswerField -> {
                     val field = state.fields[state.index]
+                    val sensitiveLabel = SensitiveDataMasker.isSensitiveLabel(field.label)
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
                             .navigationBarsPadding()
                             .imePadding()
-                            .padding(horizontal = 24.dp, vertical = 32.dp),
+                            .padding(horizontal = 24.dp, vertical = 28.dp),
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
@@ -454,7 +754,15 @@ fun FormHelperScreen(
                                 color = tokens.muted,
                                 style = MaterialTheme.typography.bodyLarge
                             )
-                            Spacer(Modifier.height(24.dp))
+                            if (sensitiveLabel) {
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = "ID, bank, and card numbers are masked and not saved to disk.",
+                                    color = tokens.foreground,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                            Spacer(Modifier.height(20.dp))
                             OutlinedTextField(
                                 value = field.answer,
                                 onValueChange = { text ->
@@ -464,6 +772,7 @@ fun FormHelperScreen(
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text("Your answer") },
+                                shape = RoundedCornerShape(16.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedBorderColor = tokens.foreground,
                                     unfocusedBorderColor = tokens.hairline,
@@ -477,7 +786,6 @@ fun FormHelperScreen(
                             }
                         }
 
-                        // Strictly 3 buttons max
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -502,19 +810,35 @@ fun FormHelperScreen(
                             }
                             TextButton(
                                 onClick = {
+                                    persistUpdate(
+                                        state.recordId,
+                                        state.title,
+                                        state.createdAtMs,
+                                        state.fields,
+                                        state.photoBytes
+                                    )
                                     val next = state.index + 1
                                     if (next < state.fields.size) {
                                         val nextField = state.fields[next]
-                                        uiState = FormUiState.AnswerField(state.fields, next)
+                                        uiState = state.copy(
+                                            fields = SensitiveDataMasker.sanitizeFields(state.fields),
+                                            index = next
+                                        )
                                         speechService.speak("${nextField.label}. ${nextField.explanation}")
                                     } else {
-                                        uiState = FormUiState.FieldList(state.fields)
+                                        uiState = FormUiState.FieldList(
+                                            recordId = state.recordId,
+                                            title = state.title,
+                                            createdAtMs = state.createdAtMs,
+                                            fields = SensitiveDataMasker.sanitizeFields(state.fields),
+                                            photoBytes = state.photoBytes
+                                        )
                                     }
                                 },
                                 modifier = Modifier.heightIn(min = 48.dp)
                             ) {
                                 Text(
-                                    if (state.index + 1 < state.fields.size) "Next field" else "Done",
+                                    if (state.index + 1 < state.fields.size) "Next field" else "Save & done",
                                     color = tokens.foreground,
                                     style = MaterialTheme.typography.labelLarge
                                 )
@@ -555,6 +879,97 @@ fun FormHelperScreen(
             }
         }
     }
+
+    if (showDeleteAllConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteAllConfirm = false },
+            containerColor = tokens.sheetBackground,
+            titleContentColor = tokens.foreground,
+            textContentColor = tokens.muted,
+            title = { Text("Delete all saved forms?") },
+            text = { Text("This removes all encrypted form photos and answers from this phone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteAllConfirm = false
+                    scope.launch {
+                        historyRepository.deleteAll()
+                        uiState = FormUiState.History
+                    }
+                }) {
+                    Text("Delete all", color = tokens.foreground)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteAllConfirm = false }) {
+                    Text("Cancel", color = tokens.muted)
+                }
+            }
+        )
+    }
+
+    pendingDeleteId?.let { idToDelete ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteId = null },
+            containerColor = tokens.sheetBackground,
+            titleContentColor = tokens.foreground,
+            textContentColor = tokens.muted,
+            title = { Text("Delete this form?") },
+            text = { Text("The encrypted photo and saved answers will be removed from this phone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDeleteId = null
+                    scope.launch {
+                        historyRepository.delete(idToDelete)
+                        if (uiState is FormUiState.FieldList && (uiState as FormUiState.FieldList).recordId == idToDelete) {
+                            uiState = FormUiState.History
+                        }
+                    }
+                }) {
+                    Text("Delete", color = tokens.foreground)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteId = null }) {
+                    Text("Cancel", color = tokens.muted)
+                }
+            }
+        )
+    }
+
+    if (showRenameDialog) {
+        val cur = uiState as? FormUiState.FieldList
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            containerColor = tokens.sheetBackground,
+            titleContentColor = tokens.foreground,
+            textContentColor = tokens.muted,
+            title = { Text("Rename form") },
+            text = {
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    label = { Text("Title") }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showRenameDialog = false
+                    if (cur != null && renameDraft.isNotBlank()) {
+                        persistUpdate(cur.recordId, renameDraft.trim(), cur.createdAtMs, cur.fields, cur.photoBytes)
+                    }
+                }) {
+                    Text("Save", color = tokens.foreground)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameDialog = false }) {
+                    Text("Cancel", color = tokens.muted)
+                }
+            }
+        )
+    }
 }
 
 private fun parseFormFields(raw: String): List<FormFieldItem> {
@@ -577,3 +992,6 @@ private fun parseFormFields(raw: String): List<FormFieldItem> {
     }
     return emptyList()
 }
+
+private fun formatDate(ms: Long): String =
+    DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(ms))
