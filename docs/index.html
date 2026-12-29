@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gemma ToolKit — Works offline after one model download</title>
+  <meta name="description" content="Small Android tools that run Gemma 4 on your phone. Works offline after one model download." />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="#top" aria-label="Gemma ToolKit home">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>Gemma ToolKit</span>
+      </a>
+      <nav class="nav" aria-label="Sections">
+        <a href="#tools">Tools</a>
+        <a href="#offline">Offline</a>
+        <a href="#privacy">Privacy</a>
+        <a href="#developers">Developers</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy reveal">
+          <p class="eyebrow">Gemma ToolKit · Android</p>
+          <h1>Works offline after one model download.</h1>
+          <p class="hero-sub">
+            Five small tools for everyday problems, sharing one Gemma 4 model on your phone.
+          </p>
+          <div class="button-row">
+            <a class="btn btn-primary" href="#demo">Watch demo</a>
+            <a class="btn btn-secondary" href="https://github.com/jaswanthsanjay88/gemma-toolkit" target="_blank" rel="noopener noreferrer">GitHub</a>
+          </div>
+        </div>
+
+        <div class="hero-visual reveal">
+          <div class="phone-frame phone-frame--hero">
+            <div class="phone-screen">
+              <img src="screenshots/home-grid.png" alt="Gemma ToolKit Home screen showing all five mini apps in Grid view" loading="eager" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Problem-first tool stories -->
+    <div id="tools">
+      <!-- 1. RedPen (text left, phone right) -->
+      <section class="story-section">
+        <div class="container">
+          <div class="sheet story-grid reveal">
+            <div class="story-copy">
+              <div class="tool-head">
+                <svg class="tool-badge" viewBox="0 0 256 256" aria-hidden="true">
+                  <rect width="256" height="256" rx="56" fill="#FFC400"/>
+                  <rect x="62" y="50" width="88" height="22" rx="11" fill="#0A0A0A"/>
+                  <rect x="62" y="92" width="132" height="22" rx="11" fill="#0A0A0A"/>
+                  <rect x="82" y="160" width="92" height="22" rx="11" fill="#0A0A0A"/>
+                  <path fill="none" stroke="#D92D20" stroke-width="15" stroke-linecap="round" stroke-linejoin="round" d="M174 142 C136 132 76 136 56 156 C42 170 46 192 72 201 C106 212 166 208 196 190 C214 178 214 156 194 146 C180 139 156 138 140 142"/>
+                </svg>
+                <span class="tool-tag tool-tag--redpen">
+                  <span class="tag-dot" aria-hidden="true"></span>
+                  RedPen
+                </span>
+              </div>
+              <h2>It's midnight, your answer is wrong and there's no teacher to ask.</h2>
+              <p class="story-help">
+                RedPen looks at a photo of your handwritten math and points to the first wrong line so you can fix it from there.
+              </p>
+            </div>
+            <div class="story-shot">
+              <div class="phone-frame">
+                <div class="phone-screen">
+                  <img src="screenshots/redpen.png" alt="RedPen start screen inside Gemma ToolKit" loading="lazy" />
+                </div>
+              </div>
+              <p class="shot-caption">Camera ready screen. Marked mistake screenshot requested.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. See (phone left, text right on desktop) -->
+      <section class="story-section">
+        <div class="container">
+          <div class="sheet story-grid story-grid--flip reveal">
+            <div class="story-copy">
+              <div class="tool-head">
+                <svg class="tool-badge" viewBox="0 0 256 256" aria-hidden="true">
+                  <rect width="256" height="256" rx="56" fill="#141416"/>
+                  <path fill="none" stroke="#FFFFFF" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" d="M44 128 C72 80 100 68 128 68 C156 68 184 80 212 128 C184 176 156 188 128 188 C100 188 72 176 44 128 Z"/>
+                  <circle cx="128" cy="128" r="24" fill="#FFFFFF"/>
+                </svg>
+                <span class="tool-tag tool-tag--see">See</span>
+              </div>
+              <h2>You can't read the label or tell what you're holding.</h2>
+              <p class="story-help">
+                See describes what is in front of the camera and reads text aloud. Press Volume Down to look again, or hold the screen to ask a question.
+              </p>
+              <p class="safety-line">Not for navigation or safety.</p>
+            </div>
+            <div class="story-shot">
+              <div class="phone-frame">
+                <div class="phone-screen phone-screen--placeholder" aria-label="See screenshot needed">
+                  <svg class="placeholder-badge" viewBox="0 0 256 256" aria-hidden="true">
+                    <rect width="256" height="256" rx="56" fill="#141416"/>
+                    <path fill="none" stroke="#FFFFFF" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" d="M44 128 C72 80 100 68 128 68 C156 68 184 80 212 128 C184 176 156 188 128 188 C100 188 72 176 44 128 Z"/>
+                    <circle cx="128" cy="128" r="24" fill="#FFFFFF"/>
+                  </svg>
+                  <p class="placeholder-title">Real screenshot needed</p>
+                  <p class="placeholder-sub">Showing See describing an object or label with no personal data.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Form helper (text left, phone right) -->
+      <section class="story-section">
+        <div class="container">
+          <div class="sheet story-grid reveal">
+            <div class="story-copy">
+              <div class="tool-head">
+                <svg class="tool-badge" viewBox="0 0 256 256" aria-hidden="true">
+                  <rect width="256" height="256" rx="56" fill="#1E4D7B"/>
+                  <rect x="64" y="44" width="128" height="168" rx="24" fill="#FFFFFF"/>
+                  <rect x="88" y="76" width="54" height="16" rx="8" fill="#1E4D7B"/>
+                  <rect x="88" y="112" width="80" height="16" rx="8" fill="#1E4D7B"/>
+                  <rect x="88" y="148" width="44" height="16" rx="8" fill="#1E4D7B"/>
+                  <circle cx="156" cy="156" r="14" fill="#1E4D7B"/>
+                </svg>
+                <span class="tool-tag tool-tag--form">Form helper</span>
+              </div>
+              <h2>A form full of words you don't understand, or can't read.</h2>
+              <p class="story-help">
+                Form helper explains each field in plain words and lets you answer by voice. ID, bank, and card numbers are masked and not saved.
+              </p>
+            </div>
+            <div class="story-shot">
+              <div class="phone-frame">
+                <div class="phone-screen">
+                  <img src="screenshots/form-helper.png" alt="Form helper empty history screen" loading="lazy" />
+                </div>
+              </div>
+              <p class="shot-caption">History screen. Sample filled form screenshot requested.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Class notes (phone left, text right on desktop) -->
+      <section class="story-section">
+        <div class="container">
+          <div class="sheet story-grid story-grid--flip reveal">
+            <div class="story-copy">
+              <div class="tool-head">
+                <svg class="tool-badge" viewBox="0 0 256 256" aria-hidden="true">
+                  <rect width="256" height="256" rx="56" fill="#1B4D3E"/>
+                  <rect x="52" y="102" width="20" height="52" rx="10" fill="#FFFFFF"/>
+                  <rect x="85" y="74" width="20" height="108" rx="10" fill="#FFFFFF"/>
+                  <rect x="118" y="54" width="20" height="148" rx="10" fill="#FFFFFF"/>
+                  <rect x="151" y="74" width="20" height="108" rx="10" fill="#FFFFFF"/>
+                  <rect x="184" y="102" width="20" height="52" rx="10" fill="#FFFFFF"/>
+                </svg>
+                <span class="tool-tag tool-tag--notes">Class notes</span>
+              </div>
+              <h2>You can listen or write, not both.</h2>
+              <p class="story-help">
+                Record the lecture, even with the screen off, then read cleaned notes, the transcript, and a quick quiz with flashcards. Audio stays on your phone.
+              </p>
+            </div>
+            <div class="story-shot">
+              <div class="phone-frame">
+                <div class="phone-screen">
+                  <img src="screenshots/class-notes.png" alt="Class notes recording screen" loading="lazy" />
+                </div>
+              </div>
+              <p class="shot-caption">Idle recorder screen. Finished notes screenshot requested.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. Notice to calendar (text left, phone right) -->
+      <section class="story-section">
+        <div class="container">
+          <div class="sheet story-grid reveal">
+            <div class="story-copy">
+              <div class="tool-head">
+                <svg class="tool-badge" viewBox="0 0 256 256" aria-hidden="true">
+                  <rect width="256" height="256" rx="56" fill="#2D3561"/>
+                  <rect x="82" y="42" width="20" height="40" rx="10" fill="#FFFFFF"/>
+                  <rect x="154" y="42" width="20" height="40" rx="10" fill="#FFFFFF"/>
+                  <rect x="52" y="66" width="152" height="140" rx="24" fill="#FFFFFF"/>
+                  <rect x="52" y="104" width="152" height="16" fill="#2D3561"/>
+                  <circle cx="128" cy="160" r="22" fill="#2D3561"/>
+                </svg>
+                <span class="tool-tag tool-tag--notice">Notice to calendar</span>
+              </div>
+              <h2>You saw the notice and still missed the deadline.</h2>
+              <p class="story-help">
+                Take a photo of the poster, check the details side by side, and add it to your calendar. Missing dates or years are flagged instead of guessed.
+              </p>
+            </div>
+            <div class="story-shot">
+              <div class="phone-frame">
+                <div class="phone-screen">
+                  <img src="screenshots/notice-calendar.png" alt="Notice to calendar history showing two scanned notices" loading="lazy" />
+                </div>
+              </div>
+              <p class="shot-caption">Saved notice history from real on-device scans.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Offline / Airplane mode -->
+    <section id="offline" class="sheet-section">
+      <div class="container">
+        <div class="sheet reveal">
+          <div class="sheet-header">
+            <p class="section-label">Offline</p>
+            <h2>What works in airplane mode</h2>
+            <p class="section-note">
+              No phone was attached during this website build, so airplane-mode tests have not been run yet. Below is what runs locally versus what needs internet.
+            </p>
+          </div>
+
+          <div class="hairline"></div>
+
+          <div class="two-col">
+            <div class="col">
+              <p class="col-label">Built for airplane mode (not yet verified live)</p>
+              <ul class="clean-list">
+                <li>RedPen math checking (on-device model)</li>
+                <li>See image reading and descriptions (on-device mode)</li>
+                <li>Form helper scanning, encrypted saving, and masking</li>
+                <li>Class notes recording, notes, transcript, and quiz</li>
+                <li>Notice to calendar extraction and calendar handoff (on-device mode)</li>
+              </ul>
+            </div>
+            <div class="col">
+              <p class="col-label">Needs internet</p>
+              <ul class="clean-list">
+                <li>The one-time Gemma 4 model download</li>
+                <li>Cloud mode (when you turn it on and accept consent)</li>
+                <li>Possibly speech recognition, depending on whether your phone has an offline language pack installed</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Privacy -->
+    <section id="privacy" class="sheet-section">
+      <div class="container">
+        <div class="sheet reveal">
+          <div class="sheet-header">
+            <p class="section-label">Privacy</p>
+            <h2>On your phone by default</h2>
+            <p class="section-note">
+              No account or API key is required. Nothing leaves your phone unless you switch Cloud on and confirm consent.
+            </p>
+          </div>
+
+          <div class="hairline"></div>
+
+          <div class="two-col">
+            <div class="col">
+              <p class="col-label">Never leaves your phone</p>
+              <ul class="clean-list">
+                <li>RedPen photos and math checks</li>
+                <li>Class notes audio, transcripts, notes, and quizzes</li>
+                <li>Saved Form helper entries (ID, bank, and card numbers are masked and not saved)</li>
+              </ul>
+            </div>
+            <div class="col">
+              <p class="col-label">When Cloud is switched on</p>
+              <ul class="clean-list">
+                <li>Applies only to See and Notice to calendar</li>
+                <li>Sends the photo and prompt to Google to answer</li>
+                <li>Shows which engine answered, and falls back to on-device on error or offline</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Demo video, team, links -->
+    <section id="demo" class="sheet-section">
+      <div class="container">
+        <div class="sheet reveal">
+          <div class="sheet-header">
+            <p class="section-label">Demo video</p>
+            <h2>See it on a real phone</h2>
+          </div>
+
+          <div class="hairline"></div>
+
+          <div class="demo-placeholder">
+            <p class="demo-title">Demo video not added yet</p>
+            <p class="demo-sub">Share a video link or MP4 file to embed the walkthrough here.</p>
+          </div>
+
+          <div class="hairline"></div>
+
+          <div class="two-col">
+            <div class="col">
+              <p class="section-label">Built by</p>
+              <h3>Nekkanti Jaswanth Sanjay</h3>
+              <p class="col-muted">Hackcember '26, Parul University.</p>
+            </div>
+            <div class="col">
+              <p class="section-label">Links</p>
+              <div class="link-list">
+                <a href="https://github.com/jaswanthsanjay88/gemma-toolkit" target="_blank" rel="noopener noreferrer">GitHub repository</a>
+                <a href="https://github.com/jaswanthsanjay88/gemma-toolkit/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Unsigned APKs (v1.0.0)</a>
+                <a href="https://dev.to/suntzuuu/building-gemma-toolkit-five-android-mini-apps-sharing-one-on-device-gemma-4-engine-1lb3" target="_blank" rel="noopener noreferrer">DEV.to write-up</a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Collapsed "For developers" -->
+    <section id="developers" class="sheet-section">
+      <div class="container">
+        <details class="sheet dev-details reveal">
+          <summary class="dev-summary">
+            <span>For developers</span>
+            <span class="dev-toggle" aria-hidden="true">+</span>
+          </summary>
+          <div class="hairline"></div>
+          <div class="dev-body">
+            <div class="two-col">
+              <div class="col">
+                <p class="col-label">Runtime and models</p>
+                <ul class="clean-list">
+                  <li>Kotlin, Jetpack Compose, Material 3, Hilt, WorkManager, Room, CameraX, ML Kit Text Recognition, LiteRT-LM <code>0.21.0</code>.</li>
+                  <li>One shared singleton <code>LiteRtEngine</code>. Mini apps register via <code>GemmaTool</code> and Hilt <code>@IntoSet</code> so Home needs no edits.</li>
+                  <li>RAM check uses <code>ActivityManager.MemoryInfo.totalMem</code>: Gemma 4 E4B (<code>3.25 GiB</code>) at <code>10.5 GiB+</code>, E2B (<code>2.31 GiB</code>) between <code>5.5–10.5 GiB</code>.</li>
+                  <li>Background download via WorkManager <code>dataSync</code> foreground service with HTTP <code>Range</code> resume, backoff retry, and SHA-256 verification.</li>
+                  <li>Probes OpenCL GPU backend after download and falls back to CPU, persisting the working backend.</li>
+                  <li>Unsigned CI release APKs build for <code>arm64-v8a</code>, <code>x86_64</code>, and universal (the only ABIs shipped in LiteRT-LM <code>0.21.0</code>).</li>
+                </ul>
+              </div>
+              <div class="col">
+                <p class="col-label">Storage, cloud, and platform details</p>
+                <ul class="clean-list">
+                  <li>Cloud switch calls Google AI Studio (<code>gemma-4-26b-a4b-it</code>) over <code>v1beta</code> SSE with encrypted Android Keystore AES-256-GCM key storage.</li>
+                  <li>Form helper encrypts photos and JSON in <code>filesDir/form_history/</code> with AES-256-GCM. <code>SensitiveDataMasker</code> masks ID, Aadhaar, PAN, SSN, passport, bank, account, IFSC, IBAN, and card numbers before disk write.</li>
+                  <li>Class notes uses a <code>microphone</code> foreground service and feeds 25-second 16kHz mono PCM WAV chunks to Gemma 4 CPU audio, storing history and quiz JSON in Room.</li>
+                  <li>Notice to calendar opens <code>Intent.ACTION_INSERT</code> with <code>CalendarContract.Events.CONTENT_URI</code> (no calendar permission requested).</li>
+                  <li>RedPen keeps its original <code>D:\RedPen</code> UI, prompts, and logic; only model execution delegates to the shared engine.</li>
+                </ul>
+              </div>
+            </div>
+            <div class="hairline"></div>
+            <div class="dev-shots">
+              <div class="phone-frame phone-frame--xs">
+                <div class="phone-screen">
+                  <img src="screenshots/onboarding.png" alt="Onboarding model download screen" loading="lazy" />
+                </div>
+              </div>
+              <div class="phone-frame phone-frame--xs">
+                <div class="phone-screen">
+                  <img src="screenshots/settings.png" alt="Settings screen with AI engine and Home layout toggles" loading="lazy" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-bar">
+      <span>Gemma ToolKit</span>
+      <span>Works offline after one model download</span>
+    </div>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+</html>
