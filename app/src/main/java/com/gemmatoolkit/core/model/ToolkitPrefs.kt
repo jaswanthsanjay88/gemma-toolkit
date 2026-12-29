@@ -29,6 +29,19 @@ class ToolkitPrefs @Inject constructor(
         prefs.edit().remove("${KEY_BACKEND_PREFIX}${spec.id}").apply()
     }
 
+    fun getSpeechRate(): Float = prefs.getFloat(KEY_SPEECH_RATE, 1.0f).coerceIn(0.5f, 2.0f)
+
+    fun setSpeechRate(rate: Float) {
+        prefs.edit().putFloat(KEY_SPEECH_RATE, rate.coerceIn(0.5f, 2.0f)).apply()
+    }
+
+    /** Empty string means system default locale. */
+    fun getSpeechLanguageTag(): String = prefs.getString(KEY_SPEECH_LANG, "") ?: ""
+
+    fun setSpeechLanguageTag(tag: String) {
+        prefs.edit().putString(KEY_SPEECH_LANG, tag).apply()
+    }
+
     fun resolveActiveModel(report: DeviceReport): ModelSpec? {
         val saved = ModelSpec.fromId(getSelectedModelId())
         return saved ?: report.recommendedModel
@@ -54,5 +67,7 @@ class ToolkitPrefs @Inject constructor(
     companion object {
         private const val KEY_SELECTED_MODEL = "selected_model_id"
         private const val KEY_BACKEND_PREFIX = "working_backend_"
+        private const val KEY_SPEECH_RATE = "speech_rate"
+        private const val KEY_SPEECH_LANG = "speech_lang_tag"
     }
 }

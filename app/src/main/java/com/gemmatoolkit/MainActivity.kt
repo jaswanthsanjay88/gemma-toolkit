@@ -10,9 +10,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
 import com.gemmatoolkit.core.cloud.ApiKeyStore
 import com.gemmatoolkit.core.download.ModelDownloadController
+import com.gemmatoolkit.core.inference.LiteRtEngine
 import com.gemmatoolkit.core.input.HardwareKeyBus
 import com.gemmatoolkit.core.input.LocalHardwareKeyBus
 import com.gemmatoolkit.core.model.ToolkitPrefs
+import com.gemmatoolkit.core.speech.SpeechService
 import com.gemmatoolkit.core.tool.ToolRegistry
 import com.gemmatoolkit.ui.ToolkitShell
 import dagger.hilt.android.AndroidEntryPoint
@@ -31,7 +33,13 @@ class MainActivity : ComponentActivity() {
     lateinit var downloadController: ModelDownloadController
 
     @Inject
+    lateinit var sharedEngine: LiteRtEngine
+
+    @Inject
     lateinit var apiKeyStore: ApiKeyStore
+
+    @Inject
+    lateinit var speechService: SpeechService
 
     private val keyBus = HardwareKeyBus()
 
@@ -56,7 +64,9 @@ class MainActivity : ComponentActivity() {
                     toolRegistry = toolRegistry,
                     prefs = prefs,
                     downloadController = downloadController,
+                    sharedEngine = sharedEngine,
                     apiKeyStore = apiKeyStore,
+                    speechService = speechService,
                     startOnHome = startOnHome
                 )
             }

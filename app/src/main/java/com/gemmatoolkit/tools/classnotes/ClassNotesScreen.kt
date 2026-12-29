@@ -9,7 +9,11 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,40 +26,65 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gemmatoolkit.core.theme.ToolkitThemeAccess
+import com.gemmatoolkit.core.theme.rememberReducedMotion
+import com.gemmatoolkit.core.ui.BackArrowIcon
+import com.gemmatoolkit.core.ui.MicIcon
+import com.gemmatoolkit.core.ui.PauseBarsIcon
+import com.gemmatoolkit.core.ui.PlayTriangleIcon
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ClassNotesScreen(
     session: ClassNotesSession,
@@ -63,10 +92,12 @@ fun ClassNotesScreen(
 ) {
     val tokens = ToolkitThemeAccess.tokens
     val context = LocalContext.current
+    val reducedMotion = rememberReducedMotion()
     val state by session.state.collectAsStateWithLifecycle()
+    val savedNotes by session.savedNotes.collectAsStateWithLifecycle()
 
-    var showTranscript by remember { mutableStateOf(false) }
-    var permissionMessage by remember { mutableStateOf<String?>(null) }
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Notes, 1 = Transcript
+    var feedback by remember { mutableStateOf<String?>(null) }
 
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -75,43 +106,34 @@ fun ClassNotesScreen(
     }
 
     fun startRecording() {
-        permissionMessage = null
+        feedback = null
         val needsNotif = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
-        if (needsNotif) {
-            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            ClassNotesRecordingService.start(context)
-        }
+        if (needsNotif) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        else ClassNotesRecordingService.start(context)
     }
 
     val micLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) startRecording()
-        else permissionMessage = "Microphone permission is needed to record class notes."
+        else feedback = "Microphone permission is needed to record class notes."
     }
 
-    fun toggleRecording() {
-        if (state.isRecording) {
-            ClassNotesRecordingService.stop(context)
-        } else {
-            val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                PackageManager.PERMISSION_GRANTED
-            if (hasMic) startRecording()
-            else micLauncher.launch(Manifest.permission.RECORD_AUDIO)
-        }
+    fun requestRecord() {
+        val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (hasMic) startRecording()
+        else micLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
-
-    val activeNoteText = if (showTranscript || state.summary.isBlank()) state.transcript else state.summary
 
     fun copyNotes() {
         val text = buildShareText(state)
         if (text.isBlank()) return
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("Class notes", text))
-        permissionMessage = "Copied to clipboard."
+        feedback = "Copied to clipboard."
     }
 
     fun shareNotes() {
@@ -131,31 +153,35 @@ fun ClassNotesScreen(
             .background(tokens.headerBackground)
             .statusBarsPadding()
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 60.dp)
-                .padding(horizontal = 24.dp)
-        ) {
-            TextButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .heightIn(min = 48.dp)
-                    .semantics { contentDescription = "Back to tools" }
-            ) {
-                Text("Back", color = tokens.foreground, style = MaterialTheme.typography.labelLarge)
-            }
-            Text(
-                text = "Class notes",
-                color = tokens.foreground,
-                style = MaterialTheme.typography.titleSmall,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .semantics { heading() }
+        CenterAlignedTopAppBar(
+            title = {
+                Text(
+                    text = "Class notes",
+                    color = tokens.foreground,
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.semantics { heading() }
+                )
+            },
+            navigationIcon = {
+                IconButton(
+                    onClick = {
+                        if (state.phase == ClassNotesPhase.Result) {
+                            session.backToIdle()
+                        } else {
+                            onBack()
+                        }
+                    },
+                    modifier = Modifier.semantics { contentDescription = "Back" }
+                ) {
+                    BackArrowIcon(tint = tokens.foreground, modifier = Modifier.size(22.dp))
+                }
+            },
+            colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                containerColor = tokens.headerBackground,
+                titleContentColor = tokens.foreground,
+                navigationIconContentColor = tokens.foreground
             )
-        }
+        )
 
         Surface(
             modifier = Modifier
@@ -166,174 +192,417 @@ fun ClassNotesScreen(
             tonalElevation = 0.dp,
             shadowElevation = 0.dp
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding()
-                    .imePadding()
-            ) {
-                // Teacher permission reminder + timer section
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 22.dp)
-                ) {
-                    Text(
-                        text = "Get your teacher's permission before recording. Audio stays on this phone.",
-                        color = tokens.muted,
-                        style = MaterialTheme.typography.bodyMedium
+            when (state.phase) {
+                ClassNotesPhase.Idle -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .navigationBarsPadding()
+                    ) {
+                        // Centered hero timer + single large round record button
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 36.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "Get your teacher's permission before recording.",
+                                color = tokens.muted,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Spacer(Modifier.height(18.dp))
+                            Text(
+                                text = formatTimer(0L),
+                                color = tokens.foreground,
+                                style = MaterialTheme.typography.displayLarge.copy(fontSize = 68.sp, lineHeight = 72.sp),
+                                modifier = Modifier.semantics { heading() }
+                            )
+                            val msg = feedback ?: state.statusMessage
+                            if (msg.isNotBlank()) {
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text = msg,
+                                    color = tokens.muted,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                            Spacer(Modifier.height(28.dp))
+
+                            // Large round Record button (morphs when recording)
+                            val cornerRadius by animateDpAsState(
+                                targetValue = 44.dp,
+                                animationSpec = tween(if (reducedMotion) 0 else 220),
+                                label = "idleCorner"
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(88.dp)
+                                    .clip(RoundedCornerShape(cornerRadius))
+                                    .background(tokens.accent)
+                                    .clickable(
+                                        enabled = !state.isStopping,
+                                        role = Role.Button,
+                                        onClick = ::requestRecord
+                                    )
+                                    .semantics { contentDescription = "Start recording class notes" },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                MicIcon(tint = tokens.onAccent, modifier = Modifier.size(30.dp))
+                            }
+                        }
+
+                        if (savedNotes.isNotEmpty()) {
+                            HorizontalDivider(thickness = 1.dp, color = tokens.hairline)
+                            Text(
+                                text = "Saved recordings",
+                                color = tokens.muted,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp)
+                            )
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .padding(horizontal = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                items(savedNotes, key = { it.id }) { note ->
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(role = Role.Button) {
+                                                selectedTab = if (note.summary.isNotBlank()) 0 else 1
+                                                session.openSavedNote(note)
+                                            },
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = tokens.itemContainer,
+                                        tonalElevation = 0.dp
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)
+                                        ) {
+                                            Text(
+                                                text = "${formatDate(note.createdAtMs)} · ${formatTimer(note.durationSeconds)}",
+                                                color = tokens.muted,
+                                                style = MaterialTheme.typography.bodyMedium
+                                            )
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                text = note.summary.ifBlank { note.transcript }
+                                                    .lineSequence()
+                                                    .firstOrNull { it.isNotBlank() }
+                                                    .orEmpty()
+                                                    .ifBlank { "Class note" },
+                                                color = tokens.foreground,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.titleLarge
+                                            )
+                                        }
+                                    }
+                                }
+                                item { Spacer(Modifier.height(16.dp)) }
+                            }
+                        }
+                    }
+                }
+
+                ClassNotesPhase.Recording -> {
+                    val scrollState = rememberScrollState()
+                    LaunchedEffect(state.transcript) {
+                        scrollState.animateScrollTo(scrollState.maxValue)
+                    }
+
+                    val morphCorner by animateDpAsState(
+                        targetValue = 22.dp,
+                        animationSpec = tween(if (reducedMotion) 0 else 260),
+                        label = "stopMorph"
                     )
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = formatTimer(state.elapsedSeconds),
-                        color = tokens.foreground,
-                        style = MaterialTheme.typography.displayLarge.copy(
-                            fontSize = MaterialTheme.typography.displaySmall.fontSize * 1.6f,
-                            lineHeight = MaterialTheme.typography.displaySmall.lineHeight * 1.6f
-                        ),
-                        modifier = Modifier.semantics { heading() }
-                    )
-                    if (state.statusMessage.isNotBlank() || permissionMessage != null) {
-                        Spacer(Modifier.height(6.dp))
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .navigationBarsPadding(),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = if (state.isPaused) "Paused" else "Recording · audio stays on phone",
+                                color = tokens.muted,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = formatTimer(state.elapsedSeconds),
+                                color = tokens.foreground,
+                                style = MaterialTheme.typography.displayLarge.copy(fontSize = 48.sp, lineHeight = 52.sp)
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            // Real microphone RMS waveform
+                            LiveWaveform(
+                                samples = state.waveform,
+                                activeColor = if (state.isPaused) tokens.muted else tokens.accent,
+                                inactiveColor = tokens.hairline,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                            )
+                        }
+
+                        HorizontalDivider(thickness = 1.dp, color = tokens.hairline)
+
+                        // Auto-scrolling live transcript filling available screen height
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .verticalScroll(scrollState)
+                                .padding(horizontal = 24.dp, vertical = 18.dp)
+                        ) {
+                            Text(
+                                text = state.transcript.ifBlank {
+                                    "Listening… live transcript updates after each 25-second chunk."
+                                },
+                                color = if (state.transcript.isBlank()) tokens.muted else tokens.foreground,
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                        }
+
+                        HorizontalDivider(thickness = 1.dp, color = tokens.hairline)
+
+                        // Pause/Resume + morphing Stop button (circle -> rounded square)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 22.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(CircleShape)
+                                    .background(tokens.itemContainer)
+                                    .clickable(role = Role.Button) {
+                                        ClassNotesRecordingService.togglePause(context)
+                                    }
+                                    .semantics {
+                                        contentDescription = if (state.isPaused) "Resume recording" else "Pause recording"
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (state.isPaused) {
+                                    PlayTriangleIcon(tint = tokens.foreground, modifier = Modifier.size(22.dp))
+                                } else {
+                                    PauseBarsIcon(tint = tokens.foreground, modifier = Modifier.size(22.dp))
+                                }
+                            }
+
+                            Spacer(Modifier.size(28.dp))
+
+                            Box(
+                                modifier = Modifier
+                                    .size(76.dp)
+                                    .clip(RoundedCornerShape(morphCorner))
+                                    .background(tokens.accent)
+                                    .clickable(
+                                        enabled = !state.isStopping,
+                                        role = Role.Button
+                                    ) {
+                                        ClassNotesRecordingService.stop(context)
+                                    }
+                                    .semantics { contentDescription = "Stop recording and summarize" },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(tokens.onAccent)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                ClassNotesPhase.Processing -> {
+                    val total = state.totalChunksExpected.coerceAtLeast(state.chunksRecorded).coerceAtLeast(1)
+                    val done = state.chunksTranscribed.coerceAtMost(total)
+                    val progress = (done.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 24.dp, vertical = 36.dp),
+                        verticalArrangement = Arrangement.Center
+                    ) {
                         Text(
-                            text = permissionMessage ?: state.statusMessage,
+                            text = if (state.totalChunksExpected > 0 && done < total) {
+                                "Transcribing $done of $total"
+                            } else {
+                                state.statusMessage.ifBlank { "Finishing…" }
+                            },
+                            color = tokens.foreground,
+                            style = MaterialTheme.typography.headlineMedium,
+                            modifier = Modifier.semantics { heading() }
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "Audio stays on this phone while notes are processed.",
                             color = tokens.muted,
                             style = MaterialTheme.typography.bodyMedium
                         )
+                        Spacer(Modifier.height(22.dp))
+                        if (state.totalChunksExpected > 0 && done < total) {
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(CircleShape),
+                                color = tokens.accent,
+                                trackColor = tokens.hairline,
+                                strokeCap = StrokeCap.Round,
+                                gapSize = 0.dp,
+                                drawStopIndicator = {}
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(CircleShape),
+                                color = tokens.accent,
+                                trackColor = tokens.hairline,
+                                strokeCap = StrokeCap.Round,
+                                gapSize = 0.dp
+                            )
+                        }
                     }
-                    if (state.isTranscribing || state.isSummarizing) {
-                        Spacer(Modifier.height(12.dp))
-                        LinearProgressIndicator(
+                }
+
+                ClassNotesPhase.Result -> {
+                    val activeText = if (selectedTab == 0) state.summary else state.transcript
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .navigationBarsPadding()
+                            .imePadding()
+                    ) {
+                        SecondaryTabRow(
+                            selectedTabIndex = selectedTab,
+                            containerColor = tokens.sheetBackground,
+                            contentColor = tokens.foreground,
+                            divider = { HorizontalDivider(thickness = 1.dp, color = tokens.hairline) }
+                        ) {
+                            Tab(
+                                selected = selectedTab == 0,
+                                onClick = { selectedTab = 0 },
+                                text = {
+                                    Text(
+                                        "Notes",
+                                        color = if (selectedTab == 0) tokens.foreground else tokens.muted,
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
+                            )
+                            Tab(
+                                selected = selectedTab == 1,
+                                onClick = { selectedTab = 1 },
+                                text = {
+                                    Text(
+                                        "Transcript",
+                                        color = if (selectedTab == 1) tokens.foreground else tokens.muted,
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 24.dp, vertical = 20.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = activeText,
+                                onValueChange = { updated ->
+                                    if (selectedTab == 0) session.setSummary(updated)
+                                    else session.setTranscript(updated)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text(if (selectedTab == 0) "Notes" else "Transcript") },
+                                shape = RoundedCornerShape(16.dp),
+                                minLines = 8,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = tokens.foreground,
+                                    unfocusedBorderColor = tokens.hairline,
+                                    focusedLabelColor = tokens.foreground,
+                                    cursorColor = tokens.accent
+                                )
+                            )
+                            if (feedback != null) {
+                                Spacer(Modifier.height(10.dp))
+                                Text(feedback.orEmpty(), color = tokens.muted, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+
+                        HorizontalDivider(thickness = 1.dp, color = tokens.hairline)
+
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(4.dp)
-                                .clip(CircleShape),
-                            color = tokens.accent,
-                            trackColor = tokens.hairline,
-                            strokeCap = StrokeCap.Round,
-                            gapSize = 0.dp
-                        )
-                    }
-                }
-
-                HorizontalDivider(thickness = 1.dp, color = tokens.hairline)
-
-                // Transcript / summary toggle when summary exists
-                if (state.summary.isNotBlank()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        TextButton(
-                            onClick = { showTranscript = false },
-                            modifier = Modifier.heightIn(min = 48.dp)
+                                .padding(horizontal = 24.dp, vertical = 18.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text(
-                                text = "Summary",
-                                color = if (!showTranscript) tokens.foreground else tokens.muted,
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
-                        TextButton(
-                            onClick = { showTranscript = true },
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        ) {
-                            Text(
-                                text = "Transcript",
-                                color = if (showTranscript) tokens.foreground else tokens.muted,
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
-                    }
-                    HorizontalDivider(thickness = 1.dp, color = tokens.hairline)
-                }
-
-                // Editable transcript / summary body
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 24.dp, vertical = 18.dp)
-                ) {
-                    if (activeNoteText.isBlank() && !state.isRecording && !state.isTranscribing && !state.isSummarizing) {
-                        Text(
-                            text = "Tap Record to start capturing. Audio is saved in 25-second chunks and works with the screen off.",
-                            color = tokens.muted,
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                    } else {
-                        OutlinedTextField(
-                            value = activeNoteText,
-                            onValueChange = { updated ->
-                                if (showTranscript || state.summary.isBlank()) {
-                                    session.setTranscript(updated)
-                                } else {
-                                    session.setSummary(updated)
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text(if (showTranscript || state.summary.isBlank()) "Live transcript" else "Summary") },
-                            minLines = 6,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = tokens.foreground,
-                                unfocusedBorderColor = tokens.hairline,
-                                focusedLabelColor = tokens.foreground,
-                                cursorColor = tokens.accent
-                            )
-                        )
-                    }
-                }
-
-                HorizontalDivider(thickness = 1.dp, color = tokens.hairline)
-
-                // Actions: one Record/Stop pill button + Copy / Share
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Button(
-                        onClick = ::toggleRecording,
-                        enabled = !state.isSummarizing,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 54.dp),
-                        shape = CircleShape,
-                        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (state.isRecording) tokens.foreground else tokens.accent,
-                            contentColor = if (state.isRecording) tokens.sheetBackground else tokens.onAccent
-                        )
-                    ) {
-                        Text(
-                            text = when {
-                                state.isSummarizing -> "Summarizing…"
-                                state.isRecording -> "Stop recording"
-                                else -> "Record"
-                            },
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-
-                    if (state.transcript.isNotBlank() || state.summary.isNotBlank()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly
-                        ) {
-                            TextButton(
+                            Button(
                                 onClick = ::copyNotes,
-                                modifier = Modifier.heightIn(min = 48.dp)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 50.dp),
+                                shape = CircleShape,
+                                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = tokens.itemContainer,
+                                    contentColor = tokens.foreground
+                                )
                             ) {
-                                Text("Copy", color = tokens.foreground, style = MaterialTheme.typography.labelLarge)
+                                Text("Copy", style = MaterialTheme.typography.labelLarge)
                             }
-                            TextButton(
+                            Button(
                                 onClick = ::shareNotes,
-                                modifier = Modifier.heightIn(min = 48.dp)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 50.dp),
+                                shape = CircleShape,
+                                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = tokens.accent,
+                                    contentColor = tokens.onAccent
+                                )
                             ) {
-                                Text("Share", color = tokens.foreground, style = MaterialTheme.typography.labelLarge)
+                                Text("Share", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+
+                        if (state.activeNoteId != null) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                TextButton(onClick = { session.deleteSavedNote(state.activeNoteId!!) }) {
+                                    Text("Delete note", color = tokens.muted, style = MaterialTheme.typography.bodyMedium)
+                                }
                             }
                         }
                     }
@@ -343,16 +612,41 @@ fun ClassNotesScreen(
     }
 }
 
-private fun formatTimer(seconds: Long): String {
-    val m = seconds / 60
-    val s = seconds % 60
-    return "%02d:%02d".format(m, s)
+@Composable
+private fun LiveWaveform(
+    samples: List<Float>,
+    activeColor: androidx.compose.ui.graphics.Color,
+    inactiveColor: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier) {
+        val count = ClassNotesRecordingService.WAVEFORM_BARS
+        val barWidth = 4.dp.toPx()
+        val gap = ((size.width - count * barWidth) / (count - 1).coerceAtLeast(1)).coerceAtLeast(2.dp.toPx())
+        val midY = size.height / 2f
+        val padded = if (samples.size < count) List(count - samples.size) { 0.08f } + samples else samples.takeLast(count)
+
+        padded.forEachIndexed { idx, amp ->
+            val x = idx * (barWidth + gap)
+            val h = (amp.coerceIn(0.06f, 1.0f) * size.height * 0.9f).coerceAtLeast(6.dp.toPx())
+            drawRoundRect(
+                color = if (amp > 0.14f) activeColor else inactiveColor,
+                topLeft = Offset(x, midY - h / 2f),
+                size = Size(barWidth, h),
+                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+            )
+        }
+    }
 }
 
+private fun formatTimer(seconds: Long): String =
+    "%02d:%02d".format(seconds / 60, seconds % 60)
+
+private fun formatDate(ms: Long): String =
+    SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date(ms))
+
 private fun buildShareText(state: ClassNotesState): String = buildString {
-    if (state.summary.isNotBlank()) {
-        append(state.summary.trim())
-    }
+    if (state.summary.isNotBlank()) append(state.summary.trim())
     if (state.transcript.isNotBlank()) {
         if (isNotEmpty()) append("\n\n---\n\nTranscript\n")
         append(state.transcript.trim())

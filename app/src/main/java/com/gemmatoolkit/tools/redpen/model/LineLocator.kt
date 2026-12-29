@@ -93,27 +93,40 @@ object LineLocator {
             ?: wrongLineNumber?.let { num -> allGemmaLines.firstOrNull { it.number == num }?.text }
             ?: return detectedLines.getOrNull(((wrongLineNumber ?: 1) - 1).coerceIn(0, detectedLines.lastIndex))?.box
 
+        val totalGemma = allGemmaLines.size.coerceAtLeast(1)
+        val expectedNorm = if (wrongLineNumber != null) {
+            ((wrongLineNumber - 1).toFloat() / (totalGemma - 1).coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+        } else null
+
         val targetCanon = canonicalize(targetRaw)
         if (targetCanon.isNotEmpty()) {
             var bestLine: DetectedTextLine? = null
             var bestScore = 0.0
-            for (line in detectedLines) {
+            var bestTextSim = 0.0
+            detectedLines.forEachIndexed { idx, line ->
                 val candCanon = canonicalize(line.text)
-                if (candCanon.isEmpty()) continue
-                val score = similarity(targetCanon, candCanon)
-                if (score > bestScore) {
-                    bestScore = score
+                if (candCanon.isEmpty()) return@forEachIndexed
+                val textSim = similarity(targetCanon, candCanon)
+                // Position tie-break so repeated algebra steps (e.g. sharing "x2" and "=16")
+                // match the correct row instead of jumping to Line 1.
+                val posScore = if (expectedNorm != null && detectedLines.size > 1) {
+                    val candNorm = idx.toFloat() / (detectedLines.size - 1).toFloat()
+                    1.0 - abs(expectedNorm - candNorm).toDouble()
+                } else 0.5
+                val combined = textSim * 0.72 + posScore * 0.28
+                if (combined > bestScore) {
+                    bestScore = combined
+                    bestTextSim = textSim
                     bestLine = line
                 }
             }
-            if (bestLine != null && bestScore >= 0.30) {
-                Log.d(TAG, "Matched wrong line '$targetRaw' -> '${bestLine.text}' (score=$bestScore) box=${bestLine.box}")
-                return bestLine.box
+            if (bestLine != null && bestTextSim >= 0.25) {
+                Log.i(TAG, "Matched wrong line #$wrongLineNumber '$targetRaw' -> '${bestLine!!.text}' (textSim=$bestTextSim combined=$bestScore) box=${bestLine!!.box}")
+                return bestLine!!.box
             }
         }
 
         // Secondary fallback: align by vertical position / index if counts roughly match.
-        val totalGemma = allGemmaLines.size.coerceAtLeast(1)
         val idx = ((wrongLineNumber ?: totalGemma) - 1).coerceIn(0, totalGemma - 1)
         val mappedIdx = if (detectedLines.size == totalGemma) {
             idx
@@ -124,7 +137,7 @@ object LineLocator {
                 .toInt()
                 .coerceIn(0, detectedLines.lastIndex)
         }
-        Log.d(TAG, "Fallback matched wrong line #$wrongLineNumber -> index $mappedIdx '${detectedLines[mappedIdx].text}'")
+        Log.i(TAG, "Fallback matched wrong line #$wrongLineNumber -> index $mappedIdx '${detectedLines[mappedIdx].text}' box=${detectedLines[mappedIdx].box}")
         return detectedLines[mappedIdx].box
     }
 

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -24,7 +25,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -32,6 +36,8 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
+import com.gemmatoolkit.core.ui.BackArrowIcon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -92,6 +98,7 @@ private sealed interface FormUiState {
     data class Error(val message: String) : FormUiState
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FormHelperScreen(
     sharedEngine: LiteRtEngine,
@@ -222,40 +229,39 @@ fun FormHelperScreen(
             .background(tokens.headerBackground)
             .statusBarsPadding()
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 60.dp)
-                .padding(horizontal = 8.dp)
-        ) {
-            TextButton(
-                onClick = {
-                    val cur = uiState
-                    if (cur is FormUiState.AnswerField) {
-                        speechService.stopSpeaking()
-                        uiState = FormUiState.FieldList(cur.fields)
-                    } else {
-                        activeJob?.cancel()
-                        speechService.stopSpeaking()
-                        onBack()
-                    }
-                },
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .heightIn(min = 48.dp)
-            ) {
-                Text("Back", color = tokens.foreground, style = MaterialTheme.typography.labelLarge)
-            }
-            Text(
-                text = "Form helper",
-                color = tokens.foreground,
-                style = MaterialTheme.typography.titleSmall,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .semantics { heading() }
+        CenterAlignedTopAppBar(
+            title = {
+                Text(
+                    text = "Form helper",
+                    color = tokens.foreground,
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.semantics { heading() }
+                )
+            },
+            navigationIcon = {
+                IconButton(
+                    onClick = {
+                        val cur = uiState
+                        if (cur is FormUiState.AnswerField) {
+                            speechService.stopSpeaking()
+                            uiState = FormUiState.FieldList(cur.fields)
+                        } else {
+                            activeJob?.cancel()
+                            speechService.stopSpeaking()
+                            onBack()
+                        }
+                    },
+                    modifier = Modifier.semantics { contentDescription = "Back" }
+                ) {
+                    BackArrowIcon(tint = tokens.foreground, modifier = Modifier.size(22.dp))
+                }
+            },
+            colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                containerColor = tokens.headerBackground,
+                titleContentColor = tokens.foreground,
+                navigationIconContentColor = tokens.foreground
             )
-        }
+        )
 
         Surface(
             modifier = Modifier

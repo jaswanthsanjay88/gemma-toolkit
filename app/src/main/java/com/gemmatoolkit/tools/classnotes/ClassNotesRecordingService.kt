@@ -34,40 +34,87 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.sqrt
 import javax.inject.Inject
 import javax.inject.Singleton
 
+enum class ClassNotesPhase {
+    Idle, Recording, Processing, Result
+}
+
 data class ClassNotesState(
-    val isRecording: Boolean = false,
-    val isTranscribing: Boolean = false,
-    val isSummarizing: Boolean = false,
+    val phase: ClassNotesPhase = ClassNotesPhase.Idle,
+    val isPaused: Boolean = false,
+    val isStopping: Boolean = false,
     val elapsedSeconds: Long = 0L,
     val chunksRecorded: Int = 0,
     val chunksTranscribed: Int = 0,
+    val totalChunksExpected: Int = 0,
     val transcript: String = "",
     val summary: String = "",
     val statusMessage: String = "",
-    val lastSessionDir: String? = null
+    val activeNoteId: String? = null,
+    val waveform: List<Float> = emptyList()
 )
 
 @Singleton
-class ClassNotesSession @Inject constructor() {
+class ClassNotesSession @Inject constructor(
+    private val repository: ClassNotesRepository
+) {
     private val _state = MutableStateFlow(ClassNotesState())
     val state: StateFlow<ClassNotesState> = _state.asStateFlow()
+
+    val savedNotes: StateFlow<List<SavedClassNote>> = repository.notes
 
     fun update(transform: (ClassNotesState) -> ClassNotesState) {
         _state.update(transform)
     }
 
+    fun openSavedNote(note: SavedClassNote) {
+        _state.value = ClassNotesState(
+            phase = ClassNotesPhase.Result,
+            elapsedSeconds = note.durationSeconds,
+            transcript = note.transcript,
+            summary = note.summary,
+            activeNoteId = note.id,
+            statusMessage = ""
+        )
+    }
+
     fun setTranscript(text: String) {
         _state.update { it.copy(transcript = text) }
+        persistCurrent()
     }
 
     fun setSummary(text: String) {
         _state.update { it.copy(summary = text) }
+        persistCurrent()
     }
 
-    fun reset() {
+    fun deleteSavedNote(id: String) {
+        repository.delete(id)
+        if (_state.value.activeNoteId == id) {
+            _state.value = ClassNotesState()
+        }
+    }
+
+    fun persistCurrent() {
+        val cur = _state.value
+        val id = cur.activeNoteId ?: return
+        if (cur.transcript.isBlank() && cur.summary.isBlank()) return
+        repository.save(
+            SavedClassNote(
+                id = id,
+                createdAtMs = id.toLongOrNull() ?: System.currentTimeMillis(),
+                durationSeconds = cur.elapsedSeconds,
+                transcript = cur.transcript,
+                summary = cur.summary
+            )
+        )
+    }
+
+    fun backToIdle() {
+        if (_state.value.phase == ClassNotesPhase.Recording || _state.value.phase == ClassNotesPhase.Processing) return
         _state.value = ClassNotesState()
     }
 }
@@ -81,12 +128,19 @@ class ClassNotesRecordingService : Service() {
     @Inject
     lateinit var session: ClassNotesSession
 
+    @Inject
+    lateinit var repository: ClassNotesRepository
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var recordingJob: Job? = null
     private var transcriptionJob: Job? = null
     private var chunkChannel: Channel<File>? = null
     @Volatile
     private var shouldRecord = false
+    @Volatile
+    private var isPaused = false
+    @Volatile
+    private var peakRmsSeen = 0.0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -95,6 +149,19 @@ class ClassNotesRecordingService : Service() {
             ACTION_STOP -> {
                 stopRecordingAndSummarize()
                 return START_NOT_STICKY
+            }
+            ACTION_TOGGLE_PAUSE -> {
+                if (shouldRecord) {
+                    isPaused = !isPaused
+                    session.update {
+                        it.copy(
+                            isPaused = isPaused,
+                            statusMessage = if (isPaused) "Paused" else "Recording on this phone"
+                        )
+                    }
+                    updateNotification(buildNotification(session.state.value.elapsedSeconds, isPaused, isProcessing = false))
+                }
+                return START_STICKY
             }
             ACTION_START -> {
                 if (!shouldRecord) {
@@ -108,7 +175,7 @@ class ClassNotesRecordingService : Service() {
 
     private fun startForegroundRecording() {
         ensureNotificationChannel()
-        val notification = buildNotification(elapsedSeconds = 0L, isSummarizing = false)
+        val notification = buildNotification(elapsedSeconds = 0L, paused = false, isProcessing = false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 NOTIFICATION_ID,
@@ -119,61 +186,68 @@ class ClassNotesRecordingService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
 
-        val sessionDir = File(filesDir, "class_notes/${System.currentTimeMillis()}").apply { mkdirs() }
+        val sessionId = System.currentTimeMillis().toString()
+        val sessionDir = File(filesDir, "class_notes/$sessionId").apply { mkdirs() }
         val channel = Channel<File>(capacity = Channel.UNLIMITED)
         chunkChannel = channel
         shouldRecord = true
+        isPaused = false
+        peakRmsSeen = 0.0
 
         session.update {
             ClassNotesState(
-                isRecording = true,
-                isTranscribing = false,
-                isSummarizing = false,
+                phase = ClassNotesPhase.Recording,
+                isPaused = false,
+                isStopping = false,
                 elapsedSeconds = 0L,
                 chunksRecorded = 0,
                 chunksTranscribed = 0,
+                totalChunksExpected = 0,
                 transcript = "",
                 summary = "",
-                statusMessage = "Recording locally on this phone…",
-                lastSessionDir = sessionDir.absolutePath
+                statusMessage = "Recording on this phone",
+                activeNoteId = sessionId,
+                waveform = List(WAVEFORM_BARS) { 0.08f }
             )
         }
 
         // Background consumer feeds completed <= 25s WAV chunks sequentially into shared Gemma engine.
         transcriptionJob = serviceScope.launch {
             for (wavFile in channel) {
-                session.update { it.copy(isTranscribing = true) }
-                val chunkIdx = wavFile.nameWithoutExtension
                 val res = sharedEngine.transcribeAudioChunk(
                     wavFile = wavFile,
                     onStatus = { status ->
-                        session.update { it.copy(statusMessage = status) }
+                        session.update { cur ->
+                            if (cur.phase == ClassNotesPhase.Processing) cur.copy(statusMessage = status)
+                            else cur
+                        }
                     }
                 )
                 res.onSuccess { text ->
-                    Log.i(TAG, "Transcribed $chunkIdx chars=${text.length}")
+                    Log.i(TAG, "Transcribed ${wavFile.nameWithoutExtension} chars=${text.length}")
                     session.update { cur ->
-                        val merged = if (text.isBlank()) cur.transcript
-                        else if (cur.transcript.isBlank()) text
-                        else "${cur.transcript} $text"
+                        val clean = text.trim()
+                        val merged = when {
+                            clean.isBlank() -> cur.transcript
+                            cur.transcript.isBlank() -> clean
+                            else -> "${cur.transcript} $clean"
+                        }
                         cur.copy(
                             transcript = merged,
-                            chunksTranscribed = cur.chunksTranscribed + 1,
-                            statusMessage = if (cur.isRecording) "Recording locally · chunk ${cur.chunksTranscribed + 1} transcribed" else "Transcribing remaining audio…"
+                            chunksTranscribed = cur.chunksTranscribed + 1
                         )
                     }
                 }.onFailure { err ->
-                    Log.w(TAG, "Chunk $chunkIdx failed: ${err.message}")
+                    Log.w(TAG, "Chunk ${wavFile.nameWithoutExtension} failed: ${err.message}")
                     session.update { cur ->
                         cur.copy(
                             chunksTranscribed = cur.chunksTranscribed + 1,
-                            statusMessage = "Audio transcription note: ${err.message ?: "could not decode chunk"}"
+                            statusMessage = err.message ?: "Could not decode audio chunk."
                         )
                     }
                 }
             }
-            session.update { it.copy(isTranscribing = false) }
-            runSummaryAndStopSelf()
+            runSummaryAndStopSelf(sessionId)
         }
 
         // Producer captures 16kHz mono 16-bit PCM directly into 25-second WAV chunks.
@@ -199,11 +273,14 @@ class ClassNotesRecordingService : Service() {
                 shouldRecord = false
                 session.update {
                     it.copy(
-                        isRecording = false,
+                        phase = ClassNotesPhase.Idle,
+                        isStopping = false,
                         statusMessage = "Microphone could not start. Check permission."
                     )
                 }
                 channel.close()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
                 return@launch
             }
 
@@ -213,30 +290,60 @@ class ClassNotesRecordingService : Service() {
             var chunkCount = 0
             var totalBytesRecorded = 0L
             var lastNotifSec = -1L
+            var lastWaveMs = 0L
 
             try {
                 recorder.startRecording()
                 while (isActive && shouldRecord) {
                     val read = recorder.read(pcmBuffer, 0, pcmBuffer.size)
-                    if (read > 0) {
-                        chunkStream.write(pcmBuffer, 0, read)
-                        totalBytesRecorded += read
+                    if (read <= 0) continue
 
-                        val elapsedSec = totalBytesRecorded / (SAMPLE_RATE * BYTES_PER_SAMPLE)
-                        if (elapsedSec != lastNotifSec) {
-                            lastNotifSec = elapsedSec
-                            session.update { it.copy(elapsedSeconds = elapsedSec) }
-                            updateNotification(buildNotification(elapsedSec, isSummarizing = false))
+                    if (isPaused) {
+                        val now = System.currentTimeMillis()
+                        if (now - lastWaveMs >= 100L) {
+                            lastWaveMs = now
+                            session.update { cur ->
+                                cur.copy(waveform = (cur.waveform.drop(1) + 0.05f))
+                            }
                         }
+                        continue
+                    }
 
-                        if (chunkStream.size() >= maxBytesPerChunk) {
-                            chunkCount++
-                            val wav = File(sessionDir, "chunk_${"%04d".format(chunkCount)}.wav")
-                            writeWav(wav, chunkStream.toByteArray(), SAMPLE_RATE)
-                            chunkStream = ByteArrayOutputStream()
-                            session.update { it.copy(chunksRecorded = chunkCount) }
-                            channel.trySend(wav)
+                    chunkStream.write(pcmBuffer, 0, read)
+                    totalBytesRecorded += read
+
+                    // Compute real RMS mic level for live waveform + silence detection
+                    val rms = computeRmsNormalized(pcmBuffer, read)
+                    if (rms > peakRmsSeen) peakRmsSeen = rms
+
+                    val now = System.currentTimeMillis()
+                    if (now - lastWaveMs >= 75L) {
+                        lastWaveMs = now
+                        val level = (rms * 3.6).toFloat().coerceIn(0.06f, 1.0f)
+                        session.update { cur ->
+                            val next = if (cur.waveform.size >= WAVEFORM_BARS) {
+                                cur.waveform.drop(1) + level
+                            } else {
+                                cur.waveform + level
+                            }
+                            cur.copy(waveform = next)
                         }
+                    }
+
+                    val elapsedSec = totalBytesRecorded / (SAMPLE_RATE * BYTES_PER_SAMPLE)
+                    if (elapsedSec != lastNotifSec) {
+                        lastNotifSec = elapsedSec
+                        session.update { it.copy(elapsedSeconds = elapsedSec) }
+                        updateNotification(buildNotification(elapsedSec, paused = false, isProcessing = false))
+                    }
+
+                    if (chunkStream.size() >= maxBytesPerChunk) {
+                        chunkCount++
+                        val wav = File(sessionDir, "chunk_${"%04d".format(chunkCount)}.wav")
+                        writeWav(wav, chunkStream.toByteArray(), SAMPLE_RATE)
+                        chunkStream = ByteArrayOutputStream()
+                        session.update { it.copy(chunksRecorded = chunkCount) }
+                        channel.trySend(wav)
                     }
                 }
             } finally {
@@ -244,13 +351,21 @@ class ClassNotesRecordingService : Service() {
                 runCatching { recorder.release() }
             }
 
-            // Flush final partial chunk (at least 1 second so encoder has valid speech frame)
-            if (chunkStream.size() >= SAMPLE_RATE * BYTES_PER_SAMPLE) {
+            // Flush final partial chunk if at least 1 second and not silent
+            val minFinalBytes = SAMPLE_RATE * BYTES_PER_SAMPLE // 1 second
+            if (chunkStream.size() >= minFinalBytes && peakRmsSeen >= SILENCE_RMS_THRESHOLD) {
                 chunkCount++
                 val wav = File(sessionDir, "chunk_${"%04d".format(chunkCount)}.wav")
                 writeWav(wav, chunkStream.toByteArray(), SAMPLE_RATE)
                 session.update { it.copy(chunksRecorded = chunkCount) }
                 channel.trySend(wav)
+            }
+
+            session.update { cur ->
+                cur.copy(
+                    totalChunksExpected = chunkCount,
+                    phase = if (chunkCount == 0) ClassNotesPhase.Result else ClassNotesPhase.Processing
+                )
             }
             channel.close()
         }
@@ -258,48 +373,75 @@ class ClassNotesRecordingService : Service() {
 
     private fun stopRecordingAndSummarize() {
         shouldRecord = false
+        isPaused = false
         session.update {
             it.copy(
-                isRecording = false,
-                statusMessage = "Finishing transcription…"
+                phase = ClassNotesPhase.Processing,
+                isPaused = false,
+                isStopping = true,
+                statusMessage = "Finishing…"
             )
         }
-        updateNotification(buildNotification(session.state.value.elapsedSeconds, isSummarizing = true))
+        updateNotification(buildNotification(session.state.value.elapsedSeconds, paused = false, isProcessing = true))
     }
 
-    private suspend fun runSummaryAndStopSelf() {
-        val transcript = session.state.value.transcript.trim()
-        if (transcript.isNotEmpty()) {
-            session.update { it.copy(isSummarizing = true, statusMessage = "Cleaning up and summarizing…") }
-            val result = sharedEngine.generateText(
-                systemPrompt = SUMMARY_SYSTEM_PROMPT,
-                userPrompt = "Clean fillers, fix punctuation without changing meaning, and summarize this class transcript into Key points, Definitions, and Homework:\n\n$transcript",
-                maxOutputTokens = 768,
-                temperature = 0.15
-            )
-            result.onSuccess { summary ->
-                session.update {
-                    it.copy(
-                        summary = summary,
-                        isSummarizing = false,
-                        statusMessage = "Notes ready."
-                    )
-                }
-            }.onFailure { err ->
-                session.update {
-                    it.copy(
-                        isSummarizing = false,
-                        statusMessage = "Summary unavailable: ${err.message}"
-                    )
-                }
+    private suspend fun runSummaryAndStopSelf(sessionId: String) {
+        val cur = session.state.value
+        val tooShort = cur.elapsedSeconds < 2L
+        val silent = peakRmsSeen < SILENCE_RMS_THRESHOLD
+        val transcript = cur.transcript.trim()
+
+        if (tooShort || silent || transcript.isBlank()) {
+            val msg = if (tooShort || silent) {
+                "Nothing was heard. Try speaking closer to the microphone."
+            } else {
+                "No speech could be transcribed from this recording."
             }
-        } else {
             session.update {
                 it.copy(
-                    isSummarizing = false,
-                    statusMessage = it.statusMessage.ifBlank { "No speech transcribed." }
+                    phase = ClassNotesPhase.Idle,
+                    isStopping = false,
+                    isPaused = false,
+                    transcript = "",
+                    summary = "",
+                    statusMessage = msg
                 )
             }
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
+
+        session.update {
+            it.copy(
+                phase = ClassNotesPhase.Processing,
+                statusMessage = "Summarizing notes…"
+            )
+        }
+        val result = sharedEngine.generateText(
+            systemPrompt = SUMMARY_SYSTEM_PROMPT,
+            userPrompt = "Clean fillers, fix punctuation without changing meaning, and summarize this class transcript into Key points, Definitions, and Homework:\n\n$transcript",
+            maxOutputTokens = 768,
+            temperature = 0.15
+        )
+        val summaryText = result.getOrDefault("").trim()
+        val finalNote = SavedClassNote(
+            id = sessionId,
+            createdAtMs = sessionId.toLongOrNull() ?: System.currentTimeMillis(),
+            durationSeconds = cur.elapsedSeconds,
+            transcript = transcript,
+            summary = summaryText
+        )
+        repository.save(finalNote)
+        session.update {
+            it.copy(
+                phase = ClassNotesPhase.Result,
+                isStopping = false,
+                summary = summaryText,
+                transcript = transcript,
+                activeNoteId = sessionId,
+                statusMessage = if (summaryText.isNotBlank()) "Notes saved." else "Transcript saved (summary unavailable)."
+            )
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -311,20 +453,40 @@ class ClassNotesRecordingService : Service() {
         super.onDestroy()
     }
 
-    private fun buildNotification(elapsedSeconds: Long, isSummarizing: Boolean): Notification {
-        val stopIntent = Intent(this, ClassNotesRecordingService::class.java).apply {
-            action = ACTION_STOP
+    private fun computeRmsNormalized(buffer: ByteArray, length: Int): Double {
+        var sumSq = 0.0
+        var count = 0
+        var i = 0
+        while (i + 1 < length) {
+            val lo = buffer[i].toInt() and 0xFF
+            val hi = buffer[i + 1].toInt()
+            val sample = (hi shl 8) or lo
+            val norm = sample / 32768.0
+            sumSq += norm * norm
+            count++
+            i += 2
         }
+        return if (count == 0) 0.0 else sqrt(sumSq / count)
+    }
+
+    private fun buildNotification(elapsedSeconds: Long, paused: Boolean, isProcessing: Boolean): Notification {
+        val stopIntent = Intent(this, ClassNotesRecordingService::class.java).apply { action = ACTION_STOP }
         val stopPending = PendingIntent.getService(
-            this,
-            1,
-            stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            this, 1, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val pauseIntent = Intent(this, ClassNotesRecordingService::class.java).apply { action = ACTION_TOGGLE_PAUSE }
+        val pausePending = PendingIntent.getService(
+            this, 2, pauseIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val mm = elapsedSeconds / 60
         val ss = elapsedSeconds % 60
-        val title = if (isSummarizing) "Summarizing class notes…" else "Recording class notes"
-        val body = if (isSummarizing) "Processing locally on device" else "Elapsed %02d:%02d · audio stays on phone".format(mm, ss)
+        val title = when {
+            isProcessing -> "Processing class notes…"
+            paused -> "Recording paused"
+            else -> "Recording class notes"
+        }
+        val body = if (isProcessing) "Working locally on device"
+        else "%02d:%02d · audio stays on phone".format(mm, ss)
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
@@ -334,8 +496,13 @@ class ClassNotesRecordingService : Service() {
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .apply {
-                if (!isSummarizing) {
-                    addAction(android.R.drawable.ic_media_pause, "Stop", stopPending)
+                if (!isProcessing) {
+                    addAction(
+                        if (paused) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause,
+                        if (paused) "Resume" else "Pause",
+                        pausePending
+                    )
+                    addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPending)
                 }
             }
             .build()
@@ -371,9 +538,12 @@ class ClassNotesRecordingService : Service() {
         const val SAMPLE_RATE = 16_000
         const val BYTES_PER_SAMPLE = 2
         const val CHUNK_DURATION_SECONDS = 25 // <= 30s per requirement
+        const val WAVEFORM_BARS = 32
+        private const val SILENCE_RMS_THRESHOLD = 0.006
 
         const val ACTION_START = "com.gemmatoolkit.classnotes.START"
         const val ACTION_STOP = "com.gemmatoolkit.classnotes.STOP"
+        const val ACTION_TOGGLE_PAUSE = "com.gemmatoolkit.classnotes.TOGGLE_PAUSE"
 
         private val SUMMARY_SYSTEM_PROMPT = """
             You clean up and summarize classroom lecture transcripts accurately.
@@ -390,20 +560,18 @@ class ClassNotesRecordingService : Service() {
         """.trimIndent()
 
         fun start(context: Context) {
-            val intent = Intent(context, ClassNotesRecordingService::class.java).apply {
-                action = ACTION_START
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            val intent = Intent(context, ClassNotesRecordingService::class.java).apply { action = ACTION_START }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
+            else context.startService(intent)
+        }
+
+        fun togglePause(context: Context) {
+            val intent = Intent(context, ClassNotesRecordingService::class.java).apply { action = ACTION_TOGGLE_PAUSE }
+            context.startService(intent)
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, ClassNotesRecordingService::class.java).apply {
-                action = ACTION_STOP
-            }
+            val intent = Intent(context, ClassNotesRecordingService::class.java).apply { action = ACTION_STOP }
             context.startService(intent)
         }
 
@@ -418,7 +586,7 @@ class ClassNotesRecordingService : Service() {
                 put("WAVE".toByteArray(Charsets.US_ASCII))
                 put("fmt ".toByteArray(Charsets.US_ASCII))
                 putInt(16)
-                putShort(1) // PCM
+                putShort(1)
                 putShort(channels.toShort())
                 putInt(sampleRate)
                 putInt(byteRate)

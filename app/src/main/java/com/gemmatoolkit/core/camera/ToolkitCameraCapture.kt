@@ -36,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -137,6 +138,7 @@ fun ToolkitCameraCapture(
         PreviewView(context).apply {
             scaleType = PreviewView.ScaleType.FILL_CENTER
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            clipToOutline = true
         }
     }
     val imageCapture = remember {
@@ -210,12 +212,15 @@ fun ToolkitCameraCapture(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .clipToBounds()
             .background(tokens.foreground)
             .semantics { contentDescription = "$captureLabel viewfinder" }
     ) {
         AndroidView(
             factory = { previewView },
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
         )
         Box(modifier = Modifier.fillMaxSize()) {
             overlayContent(::takePhoto, isCapturing)

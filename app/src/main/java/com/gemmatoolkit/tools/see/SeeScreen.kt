@@ -18,17 +18,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -41,7 +45,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.StrokeCap
+import com.gemmatoolkit.core.ui.BackArrowIcon
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -88,6 +94,7 @@ private sealed interface SeePhase {
     data class Error(val message: String) : SeePhase
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SeeScreen(
     sharedEngine: LiteRtEngine,
@@ -327,36 +334,34 @@ fun SeeScreen(
             .background(tokens.headerBackground)
             .statusBarsPadding()
     ) {
-        // Minimal neutral grey header
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 60.dp)
-                .padding(horizontal = 24.dp)
-        ) {
-            TextButton(
-                onClick = {
-                    activeJob?.cancel()
-                    speechService.stopSpeaking()
-                    onBack()
-                },
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .heightIn(min = 48.dp)
-                    .semantics { contentDescription = "Back to tools" }
-            ) {
-                Text("Back", color = tokens.foreground, style = MaterialTheme.typography.labelLarge)
-            }
-            Text(
-                text = "See",
-                color = tokens.foreground,
-                style = MaterialTheme.typography.titleSmall,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .semantics { heading() }
+        // M3 top app bar with back arrow icon
+        CenterAlignedTopAppBar(
+            title = {
+                Text(
+                    text = "See",
+                    color = tokens.foreground,
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.semantics { heading() }
+                )
+            },
+            navigationIcon = {
+                IconButton(
+                    onClick = {
+                        activeJob?.cancel()
+                        speechService.stopSpeaking()
+                        onBack()
+                    },
+                    modifier = Modifier.semantics { contentDescription = "Back" }
+                ) {
+                    BackArrowIcon(tint = tokens.foreground, modifier = Modifier.size(22.dp))
+                }
+            },
+            colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                containerColor = tokens.headerBackground,
+                titleContentColor = tokens.foreground,
+                navigationIconContentColor = tokens.foreground
             )
-        }
+        )
 
         // White 28dp sheet holding the instant camera + streamed spoken answer
         Surface(
@@ -439,11 +444,14 @@ fun SeeScreen(
                                 contentDescription = "See view. Press Volume Down to capture again. Press and hold anywhere to ask a spoken question."
                             }
                     ) {
-                        // Top live camera strip (automatically captures on open with no button press!)
+                        // Top live camera strip — strictly clipped to its own rounded container
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(0.45f)
+                                .padding(horizontal = 16.dp, vertical = 16.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clipToBounds()
                         ) {
                             ToolkitCameraCapture(
                                 permissionTitle = "Camera needed",

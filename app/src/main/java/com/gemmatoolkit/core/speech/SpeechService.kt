@@ -7,6 +7,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import com.gemmatoolkit.core.model.ToolkitPrefs
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.Locale
 import javax.inject.Inject
@@ -14,7 +15,8 @@ import javax.inject.Singleton
 
 @Singleton
 class SpeechService @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val prefs: ToolkitPrefs
 ) : TextToSpeech.OnInitListener {
 
     private var tts: TextToSpeech? = null
@@ -24,12 +26,19 @@ class SpeechService @Inject constructor(
     override fun onInit(status: Int) {
         ttsReady = status == TextToSpeech.SUCCESS
         if (ttsReady) {
-            tts?.language = Locale.getDefault()
+            applyPreferences()
             pendingQueue.forEach { (text, mode) ->
                 tts?.speak(text, mode, null, "gt_${System.nanoTime()}")
             }
             pendingQueue.clear()
         }
+    }
+
+    fun applyPreferences() {
+        val engine = tts ?: return
+        engine.setSpeechRate(prefs.getSpeechRate())
+        val langTag = prefs.getSpeechLanguageTag()
+        engine.language = if (langTag.isBlank()) Locale.getDefault() else Locale.forLanguageTag(langTag)
     }
 
     fun warmUpTts() {
@@ -115,6 +124,10 @@ class SpeechService @Inject constructor(
         Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PROMPT, prompt)
+            val langTag = prefs.getSpeechLanguageTag()
+            if (langTag.isNotBlank()) {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag)
+            }
         }
 }
 

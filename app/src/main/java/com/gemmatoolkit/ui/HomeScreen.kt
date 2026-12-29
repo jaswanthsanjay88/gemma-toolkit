@@ -12,11 +12,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,49 +27,46 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.gemmatoolkit.core.theme.ToolkitThemeAccess
 import com.gemmatoolkit.core.theme.rememberReducedMotion
 import com.gemmatoolkit.core.tool.GemmaTool
+import com.gemmatoolkit.core.ui.MicIcon
+import com.gemmatoolkit.core.ui.SettingsGearIcon
 
 private val HomeSheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+private val ToolItemShape = RoundedCornerShape(16.dp)
 
-@OptIn(ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     tools: List<GemmaTool>,
-    activeModelLabel: String,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
     onOpenTool: (GemmaTool) -> Unit,
-    onOpenModelSetup: () -> Unit,
+    onOpenSettings: () -> Unit,
     onVoiceMatch: (String) -> GemmaTool?
 ) {
     val tokens = ToolkitThemeAccess.tokens
@@ -86,9 +83,7 @@ fun HomeScreen(
     }
 
     DisposableEffect(recognizer) {
-        onDispose {
-            runCatching { recognizer?.destroy() }
-        }
+        onDispose { runCatching { recognizer?.destroy() } }
     }
 
     fun startListening() {
@@ -158,46 +153,44 @@ fun HomeScreen(
             .background(tokens.headerBackground)
             .statusBarsPadding()
     ) {
-        // Neutral light grey header: small centred title + mic glyph aligned to 24dp right margin
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 60.dp)
-                .padding(start = 24.dp, end = 10.dp)
-        ) {
-            Text(
-                text = "Tools",
-                color = tokens.foreground,
-                style = MaterialTheme.typography.titleSmall,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .clickable(role = Role.Button, onClick = onOpenModelSetup)
-                    .padding(horizontal = 12.dp, vertical = 14.dp)
-                    .semantics {
-                        heading()
-                        contentDescription = "Tools. Active model: $activeModelLabel. Double tap to manage model."
-                    }
-            )
-
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .size(48.dp)
-                    .clickable(role = Role.Button, onClick = ::onVoiceButtonTap)
-                    .semantics {
-                        contentDescription = if (listening) "Stop listening for tool name" else "Open tool by voice"
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                MicGlyph(
-                    color = if (listening) tokens.accent else tokens.foreground,
-                    modifier = Modifier.size(21.dp)
+        CenterAlignedTopAppBar(
+            title = {
+                Text(
+                    text = "Tools",
+                    color = tokens.foreground,
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.semantics { heading() }
                 )
-            }
-        }
+            },
+            actions = {
+                IconButton(
+                    onClick = ::onVoiceButtonTap,
+                    modifier = Modifier.semantics {
+                        contentDescription = if (listening) "Stop listening for tool name" else "Open tool by voice"
+                    }
+                ) {
+                    MicIcon(
+                        tint = if (listening) tokens.accent else tokens.foreground,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.semantics { contentDescription = "Settings" }
+                ) {
+                    SettingsGearIcon(
+                        tint = tokens.foreground,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+            },
+            colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                containerColor = tokens.headerBackground,
+                titleContentColor = tokens.foreground,
+                actionIconContentColor = tokens.foreground
+            )
+        )
 
-        // White sheet with 28dp top corners holding the city-list style tool rows
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
@@ -214,77 +207,63 @@ fun HomeScreen(
             ) {
                 if (listening || voiceMessage != null) {
                     Text(
-                        text = if (listening) "Listening… say RedPen, See, or Form helper." else voiceMessage.orEmpty(),
+                        text = if (listening) "Listening… say RedPen, See, Form helper, or Class notes." else voiceMessage.orEmpty(),
                         color = if (listening) tokens.foreground else tokens.muted,
                         style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp)
                     )
-                    HorizontalDivider(thickness = 1.dp, color = tokens.hairline)
                 }
 
-                LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                    item { Spacer(Modifier.height(8.dp)) }
-                    itemsIndexed(tools, key = { _, tool -> tool.id }) { _, tool ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(tokens.sheetBackground)
-                                .heightIn(min = 88.dp)
-                                .clickable(role = Role.Button) { onOpenTool(tool) }
-                                .padding(horizontal = 24.dp, vertical = 22.dp)
-                                .semantics(mergeDescendants = true) {
-                                    contentDescription = "${tool.title}. ${tool.subtitle}."
-                                }
-                        ) {
-                            Text(
-                                text = tool.subtitle,
-                                color = tokens.muted,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = tool.title,
-                                color = tokens.foreground,
-                                style = MaterialTheme.typography.displaySmall
+                // Tonal 16dp rounded containers with a small gap, description above name
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(tools, key = { it.id }) { tool ->
+                        val transformModifier = with(sharedTransitionScope) {
+                            if (reducedMotion) Modifier
+                            else Modifier.sharedBounds(
+                                sharedContentState = rememberSharedContentState(key = "tool-container-${tool.id}"),
+                                animatedVisibilityScope = animatedVisibilityScope,
+                                clipInOverlayDuringTransition = OverlayClip(ToolItemShape),
+                                resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
                             )
                         }
-                        HorizontalDivider(thickness = 1.dp, color = tokens.hairline)
+                        Surface(
+                            modifier = transformModifier
+                                .fillMaxWidth()
+                                .heightIn(min = 84.dp)
+                                .clickable(role = Role.Button) { onOpenTool(tool) }
+                                .semantics(mergeDescendants = true) {
+                                    contentDescription = "${tool.title}. ${tool.subtitle}."
+                                },
+                            shape = ToolItemShape,
+                            color = tokens.itemContainer,
+                            tonalElevation = 0.dp,
+                            shadowElevation = 0.dp
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 18.dp)
+                            ) {
+                                Text(
+                                    text = tool.subtitle,
+                                    color = tokens.muted,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = tool.title,
+                                    color = tokens.foreground,
+                                    style = MaterialTheme.typography.displaySmall
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun MicGlyph(color: Color, modifier: Modifier) {
-    Canvas(modifier) {
-        val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
-        val cx = size.width / 2f
-        val capsuleW = size.width * 0.36f
-        val capsuleH = size.height * 0.48f
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(cx - capsuleW / 2f, size.height * 0.1f),
-            size = Size(capsuleW, capsuleH),
-            cornerRadius = CornerRadius(capsuleW / 2f, capsuleW / 2f),
-            style = stroke
-        )
-        drawArc(
-            color = color,
-            startAngle = 0f,
-            sweepAngle = 180f,
-            useCenter = false,
-            topLeft = Offset(cx - size.width * 0.3f, size.height * 0.25f),
-            size = Size(size.width * 0.6f, size.height * 0.46f),
-            style = stroke
-        )
-        drawLine(
-            color = color,
-            start = Offset(cx, size.height * 0.71f),
-            end = Offset(cx, size.height * 0.9f),
-            strokeWidth = stroke.width,
-            cap = StrokeCap.Round
-        )
     }
 }
