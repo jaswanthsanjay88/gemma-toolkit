@@ -21,6 +21,15 @@ interface GemmaTool {
     @Composable
     fun Icon(tint: Color, modifier: Modifier)
 
+    /**
+     * Full-colour 1:1 rounded-square brand mark (256x256 geometric family) for mini-app tiles.
+     * Defaults to the monochrome [Icon] if a tool does not define a custom brand badge.
+     */
+    @Composable
+    fun BrandBadge(modifier: Modifier) {
+        Icon(tint = Color(0xFF111111), modifier = modifier)
+    }
+
     @Composable
     fun EntryScreen(onBack: () -> Unit)
 }

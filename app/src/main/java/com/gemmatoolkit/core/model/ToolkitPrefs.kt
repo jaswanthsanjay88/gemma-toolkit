@@ -54,6 +54,12 @@ class ToolkitPrefs @Inject constructor(
         prefs.edit().putBoolean(KEY_CLOUD_CONSENT, consented).apply()
     }
 
+    fun getHomeGridView(): Boolean = prefs.getBoolean(KEY_HOME_GRID_VIEW, false)
+
+    fun setHomeGridView(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_HOME_GRID_VIEW, enabled).apply()
+    }
+
     fun resolveActiveModel(report: DeviceReport): ModelSpec? {
         val saved = ModelSpec.fromId(getSelectedModelId())
         return saved ?: report.recommendedModel
@@ -83,5 +89,6 @@ class ToolkitPrefs @Inject constructor(
         private const val KEY_SPEECH_LANG = "speech_lang_tag"
         private const val KEY_USE_CLOUD_ENGINE = "use_cloud_engine"
         private const val KEY_CLOUD_CONSENT = "cloud_consent_accepted"
+        private const val KEY_HOME_GRID_VIEW = "home_grid_view"
     }
 }

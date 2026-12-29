@@ -1,6 +1,7 @@
 package com.gemmatoolkit.tools.redpen
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -14,6 +15,8 @@ import com.gemmatoolkit.core.download.ModelDownloadController
 import com.gemmatoolkit.core.inference.LiteRtEngine
 import com.gemmatoolkit.core.tool.GemmaTool
 import com.gemmatoolkit.tools.redpen.ui.RedPenApp
+import com.gemmatoolkit.tools.redpen.ui.RedPenMark
+import com.gemmatoolkit.tools.redpen.ui.Yellow
 import javax.inject.Inject
 
 class RedPenTool @Inject constructor(
@@ -42,6 +45,15 @@ class RedPenTool @Inject constructor(
                 }
                 drawPath(loop, tint, style = stroke)
             }
+        }
+    }
+
+    @Composable
+    override fun BrandBadge(modifier: Modifier) {
+        // Reuse RedPen's authentic existing brand logo verbatim.
+        BoxWithConstraints(modifier = modifier) {
+            val side = minOf(maxWidth, maxHeight)
+            RedPenMark(size = side, containerColor = Yellow)
         }
     }
 

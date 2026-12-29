@@ -52,6 +52,27 @@ class ClassNotesTool @Inject constructor(
     }
 
     @Composable
+    override fun BrandBadge(modifier: Modifier) {
+        Canvas(modifier) {
+            val s = size.minDimension / 256f
+            scale(s, s, Offset.Zero) {
+                drawRoundRect(
+                    color = Color(0xFF1B4D3E),
+                    topLeft = Offset.Zero,
+                    size = Size(256f, 256f),
+                    cornerRadius = CornerRadius(56f, 56f)
+                )
+                val barRadius = CornerRadius(10f, 10f)
+                drawRoundRect(Color.White, Offset(52f, 102f), Size(20f, 52f), barRadius)
+                drawRoundRect(Color.White, Offset(85f, 74f), Size(20f, 108f), barRadius)
+                drawRoundRect(Color(0xFFFF9000), Offset(118f, 54f), Size(20f, 148f), barRadius)
+                drawRoundRect(Color.White, Offset(151f, 74f), Size(20f, 108f), barRadius)
+                drawRoundRect(Color.White, Offset(184f, 102f), Size(20f, 52f), barRadius)
+            }
+        }
+    }
+
+    @Composable
     override fun EntryScreen(onBack: () -> Unit) {
         ClassNotesScreen(
             session = session,

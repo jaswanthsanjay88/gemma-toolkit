@@ -70,6 +70,7 @@ fun ToolkitShell(
     var useCloudEngine by remember {
         mutableStateOf(prefs.getUseCloudEngine() && apiKeyStore.hasKey() && prefs.hasCloudConsent())
     }
+    var homeGridView by remember { mutableStateOf(prefs.getHomeGridView()) }
     var showCloudSheet by remember { mutableStateOf(false) }
 
     val downloadFlow = remember(selectedModel) {
@@ -145,6 +146,7 @@ fun ToolkitShell(
                     ToolkitRoute.Home -> HomeScreen(
                         tools = toolRegistry.all,
                         useCloudEngine = useCloudEngine,
+                        isGridView = homeGridView,
                         onSelectOnDevice = {
                             prefs.setUseCloudEngine(false)
                             useCloudEngine = false
@@ -201,6 +203,8 @@ fun ToolkitShell(
                                     hasApiKey = apiKeyStore.hasKey()
                                     useCloudEngine = enabled
                                 },
+                                homeGridView = homeGridView,
+                                onHomeGridViewChanged = { enabled -> homeGridView = enabled },
                                 onModelChanged = { spec -> selectedModel = spec },
                                 onOpenOnboarding = { route = ToolkitRoute.Onboarding },
                                 onBack = { route = ToolkitRoute.Home }

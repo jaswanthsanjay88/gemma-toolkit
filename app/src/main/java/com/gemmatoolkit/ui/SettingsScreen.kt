@@ -83,6 +83,8 @@ fun SettingsScreen(
     speechService: SpeechService,
     useCloudEngine: Boolean,
     onCloudEngineChanged: (Boolean) -> Unit,
+    homeGridView: Boolean,
+    onHomeGridViewChanged: (Boolean) -> Unit,
     onModelChanged: (ModelSpec) -> Unit,
     onOpenOnboarding: () -> Unit,
     onBack: () -> Unit
@@ -226,6 +228,83 @@ fun SettingsScreen(
                                     }
                                 ) {
                                     Text("Remove", color = tokens.muted, style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Home layout section — List vs curved Material 3 Grid boxes
+                Spacer(Modifier.height(4.dp))
+                SectionHeader("Home layout")
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = tokens.itemContainer,
+                    tonalElevation = 0.dp
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (homeGridView) "Grid view" else "List view",
+                                    color = tokens.foreground,
+                                    style = MaterialTheme.typography.titleLarge
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = if (homeGridView) "Curved Material 3 boxes" else "Full-width rows",
+                                    color = tokens.muted,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = tokens.sheetBackground,
+                                tonalElevation = 0.dp
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    listOf(false to "List", true to "Grid").forEach { (isGrid, label) ->
+                                        val selected = homeGridView == isGrid
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(if (selected) tokens.itemContainer else tokens.sheetBackground)
+                                                .clickable(role = Role.RadioButton) {
+                                                    prefs.setHomeGridView(isGrid)
+                                                    onHomeGridViewChanged(isGrid)
+                                                }
+                                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (selected) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(7.dp)
+                                                        .clip(CircleShape)
+                                                        .background(tokens.accent)
+                                                )
+                                            }
+                                            Text(
+                                                text = label,
+                                                color = if (selected) tokens.foreground else tokens.muted,
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

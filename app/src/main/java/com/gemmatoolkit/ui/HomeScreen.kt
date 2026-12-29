@@ -9,12 +9,22 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -28,6 +38,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -45,11 +59,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.gemmatoolkit.core.theme.ToolkitThemeAccess
@@ -59,13 +75,15 @@ import com.gemmatoolkit.core.ui.MicIcon
 import com.gemmatoolkit.core.ui.SettingsGearIcon
 
 private val HomeSheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-private val ToolItemShape = RoundedCornerShape(16.dp)
+private val ToolListShape = RoundedCornerShape(20.dp)
+private val ToolGridShape = RoundedCornerShape(24.dp)
 
 @OptIn(ExperimentalSharedTransitionApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     tools: List<GemmaTool>,
     useCloudEngine: Boolean,
+    isGridView: Boolean = false,
     onSelectOnDevice: () -> Unit,
     onSelectCloud: () -> Unit,
     sharedTransitionScope: SharedTransitionScope,
@@ -238,55 +256,197 @@ fun HomeScreen(
                     )
                 }
 
-                // Tonal 16dp rounded containers with a small gap, description above name
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(tools, key = { it.id }) { tool ->
-                        val transformModifier = with(sharedTransitionScope) {
-                            if (reducedMotion) Modifier
-                            else Modifier.sharedBounds(
-                                sharedContentState = rememberSharedContentState(key = "tool-container-${tool.id}"),
-                                animatedVisibilityScope = animatedVisibilityScope,
-                                clipInOverlayDuringTransition = OverlayClip(ToolItemShape),
-                                resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
-                            )
-                        }
-                        Surface(
-                            modifier = transformModifier
-                                .fillMaxWidth()
-                                .heightIn(min = 84.dp)
-                                .clickable(role = Role.Button) { onOpenTool(tool) }
-                                .semantics(mergeDescendants = true) {
-                                    contentDescription = "${tool.title}. ${tool.subtitle}."
-                                },
-                            shape = ToolItemShape,
-                            color = tokens.itemContainer,
-                            tonalElevation = 0.dp,
-                            shadowElevation = 0.dp
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 18.dp)
-                            ) {
-                                Text(
-                                    text = tool.subtitle,
-                                    color = tokens.muted,
-                                    style = MaterialTheme.typography.bodyMedium
+                AnimatedContent(
+                    targetState = isGridView,
+                    transitionSpec = {
+                        if (reducedMotion) {
+                            fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                        } else {
+                            (fadeIn(tween(240)) + scaleIn(
+                                initialScale = 0.96f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioLowBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
                                 )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = tool.title,
-                                    color = tokens.foreground,
-                                    style = MaterialTheme.typography.displaySmall
+                            )) togetherWith (fadeOut(tween(150)) + scaleOut(targetScale = 0.96f))
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                    label = "homeLayoutMode"
+                ) { grid ->
+                    if (grid) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(tools, key = { it.id }) { tool ->
+                                val transformModifier = with(sharedTransitionScope) {
+                                    if (reducedMotion) Modifier
+                                    else Modifier.sharedBounds(
+                                        sharedContentState = rememberSharedContentState(key = "tool-container-${tool.id}"),
+                                        animatedVisibilityScope = animatedVisibilityScope,
+                                        clipInOverlayDuringTransition = OverlayClip(ToolGridShape),
+                                        resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
+                                    )
+                                }
+                                Surface(
+                                    modifier = transformModifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 168.dp)
+                                        .animateItem()
+                                        .clickable(role = Role.Button) { onOpenTool(tool) }
+                                        .semantics(mergeDescendants = true) {
+                                            contentDescription = "${tool.title}. ${tool.subtitle}."
+                                        },
+                                    shape = ToolGridShape,
+                                    color = tokens.itemContainer,
+                                    tonalElevation = 0.dp,
+                                    shadowElevation = 0.dp
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(18.dp),
+                                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        tool.BrandBadge(modifier = Modifier.size(52.dp))
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = tool.title,
+                                                color = tokens.foreground,
+                                                style = MaterialTheme.typography.titleLarge,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = tool.subtitle,
+                                                color = tokens.muted,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            item(span = { GridItemSpan(2) }) {
+                                ComingSoonFooter(
+                                    shape = ToolGridShape,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(tools, key = { it.id }) { tool ->
+                                val transformModifier = with(sharedTransitionScope) {
+                                    if (reducedMotion) Modifier
+                                    else Modifier.sharedBounds(
+                                        sharedContentState = rememberSharedContentState(key = "tool-container-${tool.id}"),
+                                        animatedVisibilityScope = animatedVisibilityScope,
+                                        clipInOverlayDuringTransition = OverlayClip(ToolListShape),
+                                        resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds()
+                                    )
+                                }
+                                Surface(
+                                    modifier = transformModifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 84.dp)
+                                        .animateItem()
+                                        .clickable(role = Role.Button) { onOpenTool(tool) }
+                                        .semantics(mergeDescendants = true) {
+                                            contentDescription = "${tool.title}. ${tool.subtitle}."
+                                        },
+                                    shape = ToolListShape,
+                                    color = tokens.itemContainer,
+                                    tonalElevation = 0.dp,
+                                    shadowElevation = 0.dp
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 18.dp, vertical = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        tool.BrandBadge(modifier = Modifier.size(48.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = tool.subtitle,
+                                                color = tokens.muted,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                text = tool.title,
+                                                color = tokens.foreground,
+                                                style = MaterialTheme.typography.displaySmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            item {
+                                ComingSoonFooter(
+                                    shape = ToolListShape,
+                                    modifier = Modifier.padding(top = 4.dp)
                                 )
                             }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComingSoonFooter(
+    shape: RoundedCornerShape,
+    modifier: Modifier = Modifier
+) {
+    val tokens = ToolkitThemeAccess.tokens
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .alpha(0.45f)
+            .semantics {
+                contentDescription = "Other tools coming soon"
+            },
+        shape = shape,
+        color = tokens.itemContainer,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 20.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = "Other tools coming soon",
+                    color = tokens.foreground,
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "More on-device mini apps are on the way",
+                    color = tokens.muted,
+                    style = MaterialTheme.typography.bodyMedium
+                )
             }
         }
     }

@@ -53,6 +53,27 @@ class NoticeCalendarTool @Inject constructor(
     }
 
     @Composable
+    override fun BrandBadge(modifier: Modifier) {
+        Canvas(modifier) {
+            val s = size.minDimension / 256f
+            scale(s, s, Offset.Zero) {
+                val base = Color(0xFF2D3561)
+                drawRoundRect(
+                    color = base,
+                    topLeft = Offset.Zero,
+                    size = Size(256f, 256f),
+                    cornerRadius = CornerRadius(56f, 56f)
+                )
+                drawRoundRect(Color.White, Offset(82f, 42f), Size(20f, 40f), CornerRadius(10f, 10f))
+                drawRoundRect(Color.White, Offset(154f, 42f), Size(20f, 40f), CornerRadius(10f, 10f))
+                drawRoundRect(Color.White, Offset(52f, 66f), Size(152f, 140f), CornerRadius(24f, 24f))
+                drawRect(color = base, topLeft = Offset(52f, 104f), size = Size(152f, 16f))
+                drawCircle(color = Color(0xFFFF9000), radius = 22f, center = Offset(128f, 160f))
+            }
+        }
+    }
+
+    @Composable
     override fun EntryScreen(onBack: () -> Unit) {
         NoticeCalendarScreen(
             sharedEngine = sharedEngine,

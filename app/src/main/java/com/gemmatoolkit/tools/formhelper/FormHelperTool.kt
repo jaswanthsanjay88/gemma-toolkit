@@ -47,6 +47,51 @@ class FormHelperTool @Inject constructor(
     }
 
     @Composable
+    override fun BrandBadge(modifier: Modifier) {
+        Canvas(modifier) {
+            val s = size.minDimension / 256f
+            scale(s, s, Offset.Zero) {
+                val base = Color(0xFF1E4D7B)
+                drawRoundRect(
+                    color = base,
+                    topLeft = Offset.Zero,
+                    size = Size(256f, 256f),
+                    cornerRadius = CornerRadius(56f, 56f)
+                )
+                drawRoundRect(
+                    color = Color.White,
+                    topLeft = Offset(64f, 44f),
+                    size = Size(128f, 168f),
+                    cornerRadius = CornerRadius(24f, 24f)
+                )
+                drawRoundRect(
+                    color = base,
+                    topLeft = Offset(88f, 76f),
+                    size = Size(54f, 16f),
+                    cornerRadius = CornerRadius(8f, 8f)
+                )
+                drawRoundRect(
+                    color = base,
+                    topLeft = Offset(88f, 112f),
+                    size = Size(80f, 16f),
+                    cornerRadius = CornerRadius(8f, 8f)
+                )
+                drawRoundRect(
+                    color = base,
+                    topLeft = Offset(88f, 148f),
+                    size = Size(44f, 16f),
+                    cornerRadius = CornerRadius(8f, 8f)
+                )
+                drawCircle(
+                    color = Color(0xFFFF9000),
+                    radius = 14f,
+                    center = Offset(156f, 156f)
+                )
+            }
+        }
+    }
+
+    @Composable
     override fun EntryScreen(onBack: () -> Unit) {
         FormHelperScreen(
             sharedEngine = sharedEngine,

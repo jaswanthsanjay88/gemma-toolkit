@@ -11,7 +11,20 @@ No tool loads a second copy of the model.
 - **Form helper**: Scan a paper form to get plain-language field explanations and voice answers. The application encrypts saved forms on the device with Android Keystore AES-256-GCM. ID, bank, and card numbers are masked and not saved.
 - **Class notes**: Record lectures in the background with a microphone foreground service. Audio stays on the device. Notes, transcript, and quiz flashcards are saved in Room.
 - **Notice to calendar**: Scan or pick a notice photo. The tool extracts event, date, time, venue, fee, and deadline. Missing or unclear fields are marked. The tool never guesses a date or year. **Add to calendar** opens your calendar application with `Intent.ACTION_INSERT` and needs no calendar permission.
-- **Scam check**: Paste a suspicious SMS, chat message, or link, or scan a screenshot offline. The tool runs local heuristic checks for urgent threats, OTP or PIN traps, receive-money traps, shortened links, IP links, and lookalike domains. When a local model is downloaded, Gemma 4 adds a short explanation. Nothing is sent to the cloud.
+
+## Screenshots
+
+| Home (Grid view) | Settings | Onboarding |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/home-grid.png" width="240" alt="Home grid view with mini-app logos" /> | <img src="docs/screenshots/settings.png" width="240" alt="Settings with AI engine and Home layout toggles" /> | <img src="docs/screenshots/onboarding.png" width="240" alt="Onboarding model download screen" /> |
+
+| RedPen | Class notes | Form helper | Notice to calendar |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/redpen.png" width="180" alt="RedPen inside Gemma ToolKit" /> | <img src="docs/screenshots/class-notes.png" width="180" alt="Class notes idle screen" /> | <img src="docs/screenshots/form-helper.png" width="180" alt="Form helper encrypted history" /> | <img src="docs/screenshots/notice-calendar.png" width="180" alt="Notice to calendar history" /> |
+
+### Mini-app icon family
+
+![Mini-app icon family](docs/screenshots/miniapp-icons.png)
 
 ## Easy Cloud Switch
 
