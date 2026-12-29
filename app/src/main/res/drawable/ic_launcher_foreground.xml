@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Modular Kit with hollow Gemma 4-point star (scaled 0.25x from 256x256 master into 66dp safe zone) -->
+    <group
+        android:pivotX="0"
+        android:pivotY="0"
+        android:scaleX="0.25"
+        android:scaleY="0.25"
+        android:translateX="22.0"
+        android:translateY="22.0">
+        <!-- Top-left tile -->
+        <path
+            android:fillColor="#111110"
+            android:pathData="M46,28 h52 a18,18 0 0,1 18,18 v52 a18,18 0 0,1 -18,18 h-52 a18,18 0 0,1 -18,-18 v-52 a18,18 0 0,1 18,-18 z" />
+        <!-- Top-right tile -->
+        <path
+            android:fillColor="#111110"
+            android:pathData="M158,28 h52 a18,18 0 0,1 18,18 v52 a18,18 0 0,1 -18,18 h-52 a18,18 0 0,1 -18,-18 v-52 a18,18 0 0,1 18,-18 z" />
+        <!-- Bottom-left tile -->
+        <path
+            android:fillColor="#111110"
+            android:pathData="M46,140 h52 a18,18 0 0,1 18,18 v52 a18,18 0 0,1 -18,18 h-52 a18,18 0 0,1 -18,-18 v-52 a18,18 0 0,1 18,-18 z" />
+        <!-- Bottom-right Gemma hollow 4-point star -->
+        <path
+            android:fillColor="#E85D04"
+            android:fillType="evenOdd"
+            android:pathData="M 184,135 A 49,49 0 0,0 233,184 A 49,49 0 0,0 184,233 A 49,49 0 0,0 135,184 A 49,49 0 0,0 184,135 Z M 184,160 Q 184,184 208,184 Q 184,184 184,208 Q 184,184 160,184 Q 184,184 184,160 Z" />
+    </group>
+</vector>

@@ -1,0 +1,28 @@
+package com.gemmatoolkit.di
+
+import com.gemmatoolkit.core.tool.GemmaTool
+import com.gemmatoolkit.tools.formhelper.FormHelperTool
+import com.gemmatoolkit.tools.redpen.RedPenTool
+import com.gemmatoolkit.tools.see.SeeTool
+import dagger.Binds
+import dagger.Module
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
+import dagger.multibindings.IntoSet
+
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class ToolsModule {
+
+    @Binds
+    @IntoSet
+    abstract fun bindRedPen(tool: RedPenTool): GemmaTool
+
+    @Binds
+    @IntoSet
+    abstract fun bindSee(tool: SeeTool): GemmaTool
+
+    @Binds
+    @IntoSet
+    abstract fun bindFormHelper(tool: FormHelperTool): GemmaTool
+}
